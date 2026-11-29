@@ -148,6 +148,15 @@ local function collectStats()
     s.meleeCrit = num(try(GetCritChance))
     s.rangedCrit = num(try(GetRangedCritChance))
     s.meleeHit = num(try(GetHitModifier))
+    local ohHit = num(try(GetOffhandHitModifier))
+    if ohHit then s.offhandHit = ohHit - (s.meleeHit or 0) end
+    local exp, ohExp = try(GetExpertise)
+    if num(exp) then s.expertise = exp end
+    if num(ohExp) and ohExp > 0 then s.offhandExpertise = ohExp end
+    s.armorPen = num(try(GetArmorPenetration))
+    s.spellPen = num(try(GetSpellPenetration))
+    s.overrideSpByAp = num(try(GetOverrideSpellPowerByAP))
+    s.overrideApBySp = num(try(GetOverrideAPBySpellPower))
     s.spellHit = num(try(GetSpellHitModifier))
     s.dodge = num(try(GetDodgeChance))
     s.parry = num(try(GetParryChance))

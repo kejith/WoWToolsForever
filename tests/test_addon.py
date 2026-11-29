@@ -647,6 +647,12 @@ def test_physical_and_pet_stats():
         function UnitCreatureFamily() return "Wolf" end
         function UnitLevel(unit) return unit == "pet" and 45 or 46 end
         function UnitHealthMax(unit) return unit == "pet" and 1400 or 2600 end
+        function GetOffhandHitModifier() return 9 end
+        function GetExpertise() return 5.5, 4.0 end
+        function GetArmorPenetration() return 250 end
+        function GetSpellPenetration() return 20 end
+        function GetOverrideSpellPowerByAP() return 30 end
+        function GetOverrideAPBySpellPower() return 0 end
     """)
     load_addon(lua)
     c = char(lua)
@@ -657,6 +663,8 @@ def test_physical_and_pet_stats():
     assert st["powerType"] == "RAGE" and st["powerMax"] == 100
     assert st["attackPower"] == 440 and st["rangedAttackPower"] == 270
     assert st["meleeCrit"] == 18.5 and st["rangedCrit"] == 12.25 and st["meleeHit"] == 6
+    assert st["offhandHit"] == 3 and st["expertise"] == 5.5 and st["offhandExpertise"] == 4.0
+    assert st["armorPen"] == 250 and st["spellPen"] == 20 and st["overrideSpByAp"] == 30
     assert st["defense"] == 315 and st["blockValue"] == 48 and st["parry"] == 5.2 and st["block"] == 6.0
     assert st["meleeSpeed"] == 2.6 and st["offhandSpeed"] == 1.8
     assert st["meleeDamage"] == {"min": 120, "max": 180}
