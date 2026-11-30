@@ -9,4 +9,5 @@ ignore:
   - README.md
   - CONTRIBUTING.md
   - GEMINI.md
+  - docs
   - tests
