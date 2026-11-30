@@ -1004,6 +1004,33 @@ ns.history = {
             search()
         end
     end,
+    -- Picks a named item with the richest multi-day history for automated screenshots (/wtf capture).
+    pickSample = function()
+        if selected then
+            local days = history(selected)
+            if #days > 0 then return selected end
+        end
+        if not index.built and not index.building then buildIndex() end
+        local bestId, bestScore = nil, 0
+        for i = 1, math.min(#index.ids, 600) do
+            local id = index.ids[i]
+            local days = history(id)
+            if #days > 0 then
+                local named = knownName(id) ~= nil and 1000 or 0
+                local score = named + #days
+                if score > bestScore then
+                    bestId, bestScore = id, score
+                    if named > 0 and #days >= 14 then break end
+                end
+            end
+        end
+        if bestId then
+            panel.box:SetText("")
+            showItem(bestId)
+            search()
+        end
+        return bestId
+    end,
 }
 
 -- A shift-click on an item while the search box has the focus puts the item into it, as the profession

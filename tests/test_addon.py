@@ -1532,7 +1532,7 @@ def test_locales():
     for key, text in texts["enUS"].items():
         assert re.findall(r"%\.?\d*[dsf]", text) == re.findall(r"%\.?\d*[dsf]", texts["deDE"][key]), key
     # Every text the code asks for exists.
-    code = read("WoWToolsForever.lua") + read("Lists.lua") + read("History.lua") + read("Minimap.lua")
+    code = read("WoWToolsForever.lua") + read("Lists.lua") + read("History.lua") + read("Minimap.lua") + read("Capture.lua")
     used = (set(re.findall(r"\bL\.(\w+)", code)) | set(re.findall(r'say\("(\w+)"', code))
             | set(re.findall(r'"(help\w+|\w+State)"', code)))
     assert used and used <= set(texts["enUS"]), used - set(texts["enUS"])
@@ -1621,6 +1621,40 @@ def test_enchants_export():
     print("ok test_enchants_export")
 
 
+def test_capture():
+    """Automated /wtf capture cycles list tabs + price history, sets/restores PNG format, and records boxes."""
+    lua = new_runtime()
+    lua.execute("""
+      cvars = { screenshotFormat = "jpeg" }
+      C_CVar = {
+        GetCVar = function(k) return cvars[k] end,
+        SetCVar = function(k, v) cvars[k] = v end,
+      }
+      function GetPhysicalScreenSize() return 2560, 1440 end
+      UIParent.GetWidth = function() return 1920 end
+      UIParent.GetHeight = function() return 1080 end
+      UIParent.GetEffectiveScale = function() return 1.0 end
+      shotCount = 0
+      function Screenshot()
+        shotCount = shotCount + 1
+        now = now + 2
+        fire("SCREENSHOT_SUCCEEDED")
+      end
+    """)
+    load_addon(lua, data=app_data())
+    slash(lua, "capture")
+    assert lua.globals().cvars["screenshotFormat"] == "png"
+    lua.execute("advance(30)")
+    assert lua.globals().cvars["screenshotFormat"] == "jpeg"
+    manifest = lua_to_py(lua.globals().WoWToolsForever_Account["captureManifest"])
+    assert manifest["addon"] == "WoWToolsForever"
+    assert manifest["screenW"] == 2560 and manifest["screenH"] == 1440
+    names = [s["name"] for s in manifest["shots"]]
+    assert "price-history" in names and any(n.startswith("list-") for n in names), names
+    assert all(s["ok"] is True for s in manifest["shots"])
+    print("ok test_capture")
+
+
 def test_toc():
     fields, files = toc()
     assert fields["Interface"] == "16001" and re.fullmatch(r"\d+\.\d+\.\d+", fields["Version"]), fields
@@ -1658,4 +1692,5 @@ if __name__ == "__main__":
     test_minimap_button()
     test_locales()
     test_enchants_export()
+    test_capture()
     test_toc()

@@ -1367,7 +1367,7 @@ SlashCmdList.WOWTOOLSFOREVER = function(msg)
         ns.commands[cmd](raw) -- the window and its switches, Lists.lua
     else
         for _, key in ipairs({ "helpSync", "helpItems", "helpAuto", "helpStatus", "helpShow", "helpPrice",
-                               "helpLists", "helpTips", "helpAH", "helpMinimap", "helpRecipes", "helpPayouts" }) do
+                               "helpLists", "helpTips", "helpAH", "helpMinimap", "helpCapture", "helpRecipes", "helpPayouts" }) do
             say(key)
         end
     end

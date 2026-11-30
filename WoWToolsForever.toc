@@ -19,3 +19,4 @@ WoWToolsForever.lua
 Lists.lua
 History.lua
 Minimap.lua
+Capture.lua

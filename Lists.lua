@@ -1479,3 +1479,45 @@ function ns.listStatus()
         print(L.statusLists:format(#lists, num(data.generated) and date("%Y-%m-%d %H:%M", data.generated) or "?"))
     end
 end
+
+ns.listsCapture = {
+    isShown = function() return frame ~= nil and frame:IsShown() or false end,
+    getTab = function() return settings().tab end,
+    listKeys = function()
+        local out = {}
+        for _, list in ipairs(listsOf((charData()))) do
+            if list.key then out[#out + 1] = list.key end
+        end
+        return out
+    end,
+    showListByKey = function(key)
+        showWindow()
+        for _, list in ipairs(listsOf((charData()))) do
+            if list.key == key then
+                showList(list)
+                break
+            end
+        end
+        return frame
+    end,
+    showHistoryTab = function(item)
+        showWindow()
+        showHistory()
+        if ns.history then
+            if item then
+                ns.history.open(item)
+            elseif ns.history.pickSample then
+                ns.history.pickSample()
+            end
+        end
+        return frame
+    end,
+    restore = function(wasShown, prevTab)
+        if prevTab then settings().tab = prevTab end
+        if wasShown then
+            showWindow()
+        elseif frame then
+            frame:Hide()
+        end
+    end,
+}
