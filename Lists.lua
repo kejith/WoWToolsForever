@@ -165,6 +165,169 @@ local function quantity(row)
 end
 
 ---------------------------------------------------------------------------------------------------
+-- Configurable shopping lists (Consumables & AH upgrades), synced with AppData.lua & SavedVariables
+---------------------------------------------------------------------------------------------------
+
+local MAX_SHOP_QTY = 999
+
+local function isEditableList(list)
+    return type(list) == "table" and (list.key == "upgrades" or list.key == "consumables")
+end
+
+local function hasQtyList(list)
+    return type(list) == "table" and list.key == "consumables"
+end
+
+local function playerName()
+    return str(UnitName("player"))
+end
+
+local function shoppingStore(create)
+    local name = playerName()
+    if not name then return nil end
+    if type(WoWToolsForever_Account) ~= "table" then
+        if not create then return nil end
+        WoWToolsForever_Account = {}
+    end
+    if type(WoWToolsForever_Account.shopping) ~= "table" then
+        if not create then return nil end
+        WoWToolsForever_Account.shopping = {}
+    end
+    local store = WoWToolsForever_Account.shopping
+    if type(store[name]) ~= "table" then
+        if not create then return nil end
+        store[name] = {}
+    end
+    return store[name]
+end
+
+local function getSavedShop(listKey)
+    local perChar = shoppingStore(false)
+    local cfg = perChar and perChar[listKey]
+    if type(cfg) == "table" then return cfg end
+end
+
+local function nextShopTimestamp(cfg)
+    local now = num(try(time)) or 0
+    local prev = (type(cfg) == "table" and num(cfg.updated)) or 0
+    return math.max(now, prev + 1)
+end
+
+local function copyShopItems(src, allowQty)
+    local out = {}
+    if type(src) == "table" then
+        for rawId, rawQty in pairs(src) do
+            local id = tonumber(rawId)
+            local qty = num(rawQty)
+            if id and id > 0 and qty and qty > 0 then
+                out[id] = allowQty and math.min(MAX_SHOP_QTY, math.max(1, math.floor(qty + 0.5))) or 1
+            end
+        end
+    end
+    return out
+end
+
+-- Merges app-sent shopConfig from AppData.lua into SavedVariables whenever the app's timestamp is newer.
+local function reconcileShoppingConfigs()
+    local own = charData()
+    if not own then return end
+    local changed = false
+    for _, list in ipairs(listsOf(own)) do
+        if isEditableList(list) and type(list.shopConfig) == "table" then
+            local appCfg = list.shopConfig
+            local appUpd = num(appCfg.updated) or 0
+            local localCfg = getSavedShop(list.key)
+            local localUpd = (localCfg and num(localCfg.updated)) or 0
+            if appUpd > localUpd then
+                local perChar = shoppingStore(true)
+                if perChar then
+                    local mode = appCfg.mode == "custom" and "custom" or "auto"
+                    local nextCfg = { mode = mode, updated = appUpd }
+                    if mode == "custom" then
+                        nextCfg.items = copyShopItems(appCfg.items, hasQtyList(list))
+                    end
+                    perChar[list.key] = nextCfg
+                    changed = true
+                end
+            end
+        end
+    end
+    if changed then
+        settings().synced = nil
+    end
+end
+
+local function effectiveShop(list, row)
+    if not row then return false, nil end
+    if isEditableList(list) then
+        local cfg = getSavedShop(list.key)
+        if cfg and cfg.mode == "custom" then
+            local q = type(cfg.items) == "table" and num(cfg.items[row.id]) or nil
+            if q and q > 0 then
+                local qty = hasQtyList(list) and math.min(MAX_SHOP_QTY, math.max(1, math.ceil(q))) or 1
+                return true, qty > 1 and qty or nil
+            end
+            return false, nil
+        end
+    end
+    return row.shop and true or false, quantity(row)
+end
+
+local function shopRowsFor(list)
+    local rows = {}
+    for _, section in ipairs(list and list.sections or {}) do
+        for _, row in ipairs(rowsOf(section)) do
+            local on, qty = effectiveShop(list, row)
+            if on then
+                if qty ~= quantity(row) then
+                    rows[#rows + 1] = { id = row.id, name = row.name, q = row.q, n = qty, info = row.info, price = row.price, shop = true }
+                else
+                    rows[#rows + 1] = row
+                end
+            end
+        end
+    end
+    return rows
+end
+
+local function shoppingRevision()
+    local perChar = shoppingStore(false)
+    if not perChar then return "" end
+    local u = num(perChar.upgrades and perChar.upgrades.updated) or 0
+    local c = num(perChar.consumables and perChar.consumables.updated) or 0
+    if u == 0 and c == 0 then return "" end
+    return tostring(u) .. ":" .. tostring(c)
+end
+
+local function ensureCustomShop(list)
+    local perChar = shoppingStore(true)
+    if not perChar then return nil end
+    local cfg = perChar[list.key]
+    if type(cfg) ~= "table" or cfg.mode ~= "custom" then
+        local items = {}
+        local allowQty = hasQtyList(list)
+        for _, section in ipairs(list.sections) do
+            for _, row in ipairs(rowsOf(section)) do
+                if row.shop and num(row.id) then
+                    items[row.id] = (allowQty and quantity(row)) or 1
+                end
+            end
+        end
+        cfg = { mode = "custom", items = items, updated = nextShopTimestamp(cfg) }
+        perChar[list.key] = cfg
+    elseif type(cfg.items) ~= "table" then
+        cfg.items = {}
+    end
+    return cfg
+end
+
+local function qtyStep()
+    if type(IsControlKeyDown) == "function" and try(IsControlKeyDown) then return 10 end
+    if type(IsShiftKeyDown) == "function" and try(IsShiftKeyDown) then return 5 end
+    return 1
+end
+
+---------------------------------------------------------------------------------------------------
 -- Auction house: searching, and the shopping lists in Auctionator
 ---------------------------------------------------------------------------------------------------
 
@@ -244,8 +407,8 @@ local function removeShoppingLists()
     ui.listNames, ui.synced = nil, nil
 end
 
--- Writes the rows marked `shop` into Auctionator shopping lists, one per list, once per data file and
--- character. Lists of an earlier file that no longer have anything to buy are removed.
+-- Writes the rows marked `shop` into Auctionator shopping lists, one per list, once per data file,
+-- character and shopping-list revision. Lists that no longer have anything to buy are removed.
 local function syncShoppingLists()
     local ui = settings()
     local own, data = charData()
@@ -254,16 +417,13 @@ local function syncShoppingLists()
         return
     end
     if ahOpen() then return end -- creating a list there starts a search; AUCTION_HOUSE_CLOSED tries again
-    local key = tostring(data.hash or data.generated) .. ":" .. tostring(UnitName("player"))
+    reconcileShoppingConfigs()
+    local rev = shoppingRevision()
+    local key = tostring(data.hash or data.generated) .. ":" .. tostring(UnitName("player")) .. (rev ~= "" and (":" .. rev) or "")
     if ui.synced == key then return end
     local made, count = {}, 0
     for _, list in ipairs(listsOf(own)) do
-        local rows = {}
-        for _, section in ipairs(list.sections) do
-            for _, row in ipairs(rowsOf(section)) do
-                if row.shop then rows[#rows + 1] = row end
-            end
-        end
+        local rows = shopRowsFor(list)
         local strings = {}
         for _, term in ipairs(searchTerms(rows)) do
             term.categoryKey = ""
@@ -599,6 +759,8 @@ end
 local function refreshRows()
     if not frame then return end
     offset = math.max(0, math.min(offset, maxOffset()))
+    local editable = isEditableList(current)
+    local canQty = hasQtyList(current)
     for i = 1, #frame.rows do
         local line = frame.rows[i]
         local entry = i <= visibleRows and entries[offset + i] or nil
@@ -608,6 +770,9 @@ local function refreshRows()
         elseif entry.header then
             local section = entry.header
             hideIcon(line.icon)
+            line.shopCheck:Hide()
+            line.qtyMinus:Hide()
+            line.qtyPlus:Hide()
             line.name:Hide()
             line.count:Hide()
             line.info:Hide()
@@ -629,7 +794,9 @@ local function refreshRows()
         else
             local row = entry.row
             local r, g, b = qualityColor(row)
-            local count = quantity(row) or (num(row.n) and row.n ~= 1 and row.n) or nil
+            local isShop, effQty = effectiveShop(current, row)
+            local count = effQty or (not canQty and num(row.n) and row.n ~= 1 and row.n) or nil
+            local showQtyControls = canQty and isShop
             line.headBg:Hide()
             line.accent:Hide()
             line.rule:Hide()
@@ -638,17 +805,39 @@ local function refreshRows()
             line.search:Hide()
             line.stripe:SetShown(entry.stripe)
             line.hl:Show()
-            line.shopBar:SetShown(row.shop and true or false)
+            line.shopBar:SetShown(isShop)
+            line.shopCheck:SetShown(editable)
+            if editable then
+                line.shopCheck:SetChecked(isShop)
+            end
             line.branchV:SetShown(row.sub and true or false)
             line.branchH:SetShown(row.sub and true or false)
             local iconSize = row.sub and SUB_ICON_SIZE or ICON_SIZE
             line.icon:SetSize(iconSize, iconSize)
             line.icon:ClearAllPoints()
-            line.icon:SetPoint("LEFT", line, "LEFT", row.sub and INDENT or 8, 0)
+            local iconLeft = row.sub and INDENT or (editable and 28 or 8)
+            line.icon:SetPoint("LEFT", line, "LEFT", iconLeft, 0)
             setIcon(line.icon, num(try(C_Item and C_Item.GetItemIconByID, row.id)), num(row.q))
-            line.name:SetText((row.shop and "|cffffd100*|r " or "") .. shownName(row))
+            line.name:SetText((isShop and "|cffffd100*|r " or "") .. shownName(row))
             line.name:SetTextColor(r, g, b)
-            line.count:SetText(count and ("x" .. count) or "")
+            line.qtyMinus:SetShown(showQtyControls)
+            line.qtyPlus:SetShown(showQtyControls)
+            line.count:ClearAllPoints()
+            line.name:ClearAllPoints()
+            line.name:SetPoint("LEFT", line.icon, "RIGHT", 8, 0)
+            if showQtyControls then
+                line.count:SetPoint("RIGHT", line.qtyPlus, "LEFT", -2, 0)
+                line.count:SetWidth(30)
+                line.count:SetJustifyH("CENTER")
+                line.count:SetText("x" .. tostring(effQty or 1))
+                line.name:SetPoint("RIGHT", line.qtyMinus, "LEFT", -6, 0)
+            else
+                line.count:SetPoint("RIGHT", line.info, "LEFT", -8, 0)
+                line.count:SetWidth(COUNT_WIDTH)
+                line.count:SetJustifyH("RIGHT")
+                line.count:SetText(count and ("x" .. count) or "")
+                line.name:SetPoint("RIGHT", line.count, "LEFT", -6, 0)
+            end
             line.info:SetText(expand(row.info))
             line.price:SetText(num(row.price) and row.price > 0 and coins(row.price) or "")
             line.name:Show()
@@ -673,13 +862,54 @@ local function scrollTo(value)
 end
 
 local function shopRows(list)
-    local rows = {}
-    for _, section in ipairs(list and list.sections or {}) do
-        for _, row in ipairs(rowsOf(section)) do
-            if row.shop then rows[#rows + 1] = row end
-        end
+    return shopRowsFor(list)
+end
+
+local function updateFooterShoppingButtons()
+    if not frame then return end
+    frame.buy:SetEnabled(#shopRows(current) > 0)
+    if frame.resetShop then
+        local cfg = current and isEditableList(current) and getSavedShop(current.key) or nil
+        frame.resetShop:SetShown(not historyMode and cfg ~= nil and cfg.mode == "custom")
     end
-    return rows
+end
+
+local function onShoppingEdited()
+    settings().synced = nil
+    updateFooterShoppingButtons()
+    refreshRows()
+    pcall(syncShoppingLists)
+end
+
+local function toggleRowShop(list, row)
+    if not (isEditableList(list) and row and num(row.id)) then return end
+    local cfg = ensureCustomShop(list)
+    if not cfg then return end
+    if cfg.items[row.id] then
+        cfg.items[row.id] = nil
+    else
+        cfg.items[row.id] = (hasQtyList(list) and quantity(row)) or 1
+    end
+    cfg.updated = nextShopTimestamp(cfg)
+    onShoppingEdited()
+end
+
+local function adjustRowQty(list, row, delta)
+    if not (hasQtyList(list) and row and num(row.id)) then return end
+    local cfg = ensureCustomShop(list)
+    if not cfg then return end
+    local cur = num(cfg.items[row.id]) or 1
+    cfg.items[row.id] = math.max(1, math.min(MAX_SHOP_QTY, cur + delta))
+    cfg.updated = nextShopTimestamp(cfg)
+    onShoppingEdited()
+end
+
+local function resetListShop(list)
+    if not isEditableList(list) then return end
+    local perChar = shoppingStore(true)
+    if not perChar then return end
+    perChar[list.key] = { mode = "auto", updated = nextShopTimestamp(perChar[list.key]) }
+    onShoppingEdited()
 end
 
 local function paintTab(tab)
@@ -736,7 +966,7 @@ local function showList(list)
     local noteText = list and expand(list.note) or ""
     frame.note:SetText(noteText)
     frame.hint:SetText((list and noteText == "") and L.rowHint or "")
-    frame.buy:SetEnabled(#shopRows(list) > 0)
+    updateFooterShoppingButtons()
     refreshRows()
 end
 
@@ -752,6 +982,7 @@ local function showHistory()
     frame.note:SetText(L.historyNote)
     frame.hint:SetText("")
     frame.buy:Hide()
+    if frame.resetShop then frame.resetShop:Hide() end
     frame.empty:Hide()
     ns.history.show()
 end
@@ -792,6 +1023,7 @@ end
 
 local function refreshWindow()
     if not frame then return end
+    reconcileShoppingConfigs()
     local ui = settings()
     local own, data = charData()
     local lists = listsOf(own)
@@ -827,7 +1059,8 @@ local function rowEnter(line)
         GameTooltip:SetText(shownName(row))
     end
     if str(row.info) then GameTooltip:AddLine(expand(row.info), 1, 1, 1, true) end
-    if row.shop then GameTooltip:AddLine(L.onShoppingList, 1, 0.82, 0, true) end
+    local isShop = effectiveShop(current, row)
+    if isShop then GameTooltip:AddLine(L.onShoppingList, 1, 0.82, 0, true) end
     GameTooltip:AddLine(L.rowHint, 0.6, 0.6, 0.6, true)
     GameTooltip:Show()
 end
@@ -888,6 +1121,37 @@ local function buildRow(parent, index)
     line.shopBar:SetWidth(2)
     line.shopBar:Hide()
 
+    -- Modern flat checkbox to toggle an item on/off the shopping list (editable lists only).
+    local shopCheck = CreateFrame("CheckButton", nil, line)
+    shopCheck:SetSize(14, 14)
+    shopCheck:SetPoint("LEFT", line, "LEFT", 8, 0)
+    shopCheck.box = frameBox(shopCheck, THEME.panel, THEME.border)
+    local checkTex = shopCheck:CreateTexture(nil, "OVERLAY")
+    checkTex:SetTexture(CHECK_TEX)
+    checkTex:SetSize(16, 16)
+    checkTex:SetPoint("CENTER", shopCheck, "CENTER", 0, 0)
+    checkTex:SetVertexColor(THEME.gold[1], THEME.gold[2], THEME.gold[3])
+    shopCheck:SetCheckedTexture(checkTex)
+    shopCheck:SetScript("OnClick", function()
+        local entry = line.entry
+        if entry and entry.row then toggleRowShop(current, entry.row) end
+    end)
+    shopCheck:SetScript("OnEnter", function(self)
+        self.box:setBorder(THEME.borderHi)
+        local entry = line.entry
+        local isShop = entry and entry.row and effectiveShop(current, entry.row) or false
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(isShop and L.onShoppingList or L.notOnShoppingList)
+        GameTooltip:AddLine(isShop and L.shopCheckRemove or L.shopCheckAdd, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    shopCheck:SetScript("OnLeave", function(self)
+        self.box:setBorder(THEME.border)
+        GameTooltip:Hide()
+    end)
+    shopCheck:Hide()
+    line.shopCheck = shopCheck
+
     -- Subtle L-shaped branch connecting sub-rows (reagents, crate bundles) to their parent item.
     line.branchV = solid(line, "ARTWORK", THEME.lineHi, 0)
     line.branchV:SetPoint("TOPLEFT", line, "TOPLEFT", 12, 0)
@@ -913,11 +1177,42 @@ local function buildRow(parent, index)
     line.info:SetWordWrap(false)
     line.info:SetTextColor(0.76, 0.72, 0.66)
 
+    -- Compact +/- quantity buttons for consumables on the shopping list.
+    local qtyPlus = flatButton(line, "ghost", { font = "GameFontHighlightSmall" })
+    qtyPlus:SetSize(16, 16)
+    qtyPlus:SetPoint("RIGHT", line.info, "LEFT", -8, 0)
+    qtyPlus:SetText("+")
+    qtyPlus:SetScript("OnClick", function()
+        local entry = line.entry
+        if entry and entry.row then adjustRowQty(current, entry.row, qtyStep()) end
+    end)
+    qtyPlus.onEnterExtra = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L.qtyHint, 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end
+    qtyPlus.onLeaveExtra = function() GameTooltip:Hide() end
+    qtyPlus:Hide()
+    line.qtyPlus = qtyPlus
+
     line.count = line:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     line.count:SetPoint("RIGHT", line.info, "LEFT", -8, 0)
     line.count:SetWidth(COUNT_WIDTH)
     line.count:SetJustifyH("RIGHT")
     line.count:SetTextColor(THEME.count[1], THEME.count[2], THEME.count[3])
+
+    local qtyMinus = flatButton(line, "ghost", { font = "GameFontHighlightSmall" })
+    qtyMinus:SetSize(16, 16)
+    qtyMinus:SetPoint("RIGHT", line.count, "LEFT", -2, 0)
+    qtyMinus:SetText("-")
+    qtyMinus:SetScript("OnClick", function()
+        local entry = line.entry
+        if entry and entry.row then adjustRowQty(current, entry.row, -qtyStep()) end
+    end)
+    qtyMinus.onEnterExtra = qtyPlus.onEnterExtra
+    qtyMinus.onLeaveExtra = qtyPlus.onLeaveExtra
+    qtyMinus:Hide()
+    line.qtyMinus = qtyMinus
 
     line.name = line:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     line.name:SetPoint("LEFT", line.icon, "RIGHT", 8, 0)
@@ -1185,6 +1480,22 @@ local function buildBottomBar()
         GameTooltip:Show()
     end
     frame.buy.onLeaveExtra = function() GameTooltip:Hide() end
+
+    -- Secondary footer action: reset a customized shopping list back to automatic recommendations.
+    local resetBtn = flatButton(frame, "ghost", { font = "GameFontHighlightSmall" })
+    resetBtn:SetText(L.resetShopping)
+    resetBtn:SetSize(math.max(92, (textWidth(resetBtn, resetBtn.label) or 80) + 22), 24)
+    resetBtn:SetPoint("RIGHT", frame.buy, "LEFT", -8, 0)
+    resetBtn:SetScript("OnClick", function() resetListShop(current) end)
+    resetBtn.onEnterExtra = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(L.resetShopping)
+        GameTooltip:AddLine(L.resetShoppingHint, 1, 1, 1, true)
+        GameTooltip:Show()
+    end
+    resetBtn.onLeaveExtra = function() GameTooltip:Hide() end
+    resetBtn:Hide()
+    frame.resetShop = resetBtn
 end
 
 local function newTab(onClick)
@@ -1405,6 +1716,7 @@ end
 events:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then
         pcall(markLoaded)
+        pcall(reconcileShoppingConfigs)
         pcall(hookTooltips)
         pcall(preloadItems)
     elseif event == "PLAYER_ENTERING_WORLD" then

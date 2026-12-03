@@ -1655,6 +1655,115 @@ def test_capture():
     print("ok test_capture")
 
 
+def test_shopping_list_editing_and_sync():
+    def editable_data(hash_="e1", upg_cfg="", cons_cfg=""):
+        return f"""{{ version = 1, generated = 1763400500, hash = "{hash_}", locale = "enUS", scanDate = "2026-11-18", chars = {{
+          Tester = {{ level = 46,
+            lists = {{
+              {{ key = "upgrades", title = "AH upgrades", note = "Budget {{m:150000}}", {upg_cfg} sections = {{
+                {{ title = "Best package", rows = {{
+                  {{ id = 1001, name = "Sent Hat Name", q = 2, price = 90000, shop = true }},
+                  {{ id = 1002, name = "Staff of Waiting", q = 3, price = 12345, shop = true }} }} }},
+                {{ title = "Head", rows = {{
+                  {{ id = 1001, name = "Sent Hat Name", q = 2, price = 90000 }},
+                  {{ id = 1003, name = "Old Boots", price = 100 }} }} }} }} }},
+              {{ key = "consumables", title = "Consumables", note = "Level 46", {cons_cfg} sections = {{
+                {{ title = "Fight set", rows = {{
+                  {{ id = 13454, name = "Greater Arcane Elixir", q = 1, price = 45000, shop = true }} }} }},
+                {{ title = "Healing potions", rows = {{
+                  {{ id = 3928, name = "Superior Healing Potion", q = 1, price = 2500, shop = true }},
+                  {{ id = 1710, name = "Greater Healing Potion", q = 1, price = 900 }} }} }} }} }},
+              {{ key = "writs", title = "Writs", sections = {{
+                {{ title = "Journeyman", rows = {{
+                  {{ id = 2447, name = "Friedensblume", n = 20, price = 400, shop = true }} }} }} }} }},
+            }},
+            tips = {{}}, vendor = {{}},
+          }}
+        }} }}"""
+
+    lua = new_runtime()
+    load_addon(lua, data=editable_data())
+    lua.execute("advance(2)")
+    slash(lua, "show")
+    w = window(lua)
+
+    # Upgrades tab: shopping checkboxes shown, quantity controls hidden, reset hidden in auto mode.
+    assert w.rows[2].shopCheck.shown and w.rows[2].shopCheck.checked
+    assert not w.rows[2].qtyPlus.shown and not w.rows[2].qtyMinus.shown
+    assert not w.resetShop.shown
+    # Toggle off Hat (1001) and toggle on Old Boots (1003): switches upgrades to custom mode and updates Auctionator.
+    click(w.rows[2].shopCheck)
+    click(w.rows[6].shopCheck)
+    assert w.resetShop.shown
+    saved_upg = account(lua)["shopping"]["Tester"]["upgrades"]
+    assert saved_upg["mode"] == "custom" and saved_upg["items"] == {1002: 1, 1003: 1}, saved_upg
+    assert lua_to_py(lua.globals().shopping)["WoW Tools Forever: AH upgrades"] == [
+        '"Staff of Waiting";;', '"Old Boots";;'
+    ], lua_to_py(lua.globals().shopping)
+
+    # Writs tab is not editable: shopping checkboxes stay hidden.
+    click(w.tabs[3])
+    assert not w.rows[2].shopCheck.shown and not w.resetShop.shown
+
+    # Consumables tab: checkboxes and +/- quantity controls shown on active shopping rows.
+    click(w.tabs[2])
+    assert w.rows[2].shopCheck.shown and w.rows[2].shopCheck.checked
+    assert w.rows[2].qtyPlus.shown and w.rows[2].qtyMinus.shown and w.rows[2].count.text == "x1"
+    # Increase Greater Arcane Elixir qty by +1, then +5 via Shift, then add Greater Healing Potion (row 5).
+    click(w.rows[2].qtyPlus)
+    lua.execute("function IsShiftKeyDown() return true end")
+    click(w.rows[2].qtyPlus)
+    lua.execute("IsShiftKeyDown = nil")
+    assert w.rows[2].count.text == "x7"
+    click(w.rows[5].shopCheck)
+    saved_cons = account(lua)["shopping"]["Tester"]["consumables"]
+    assert saved_cons["mode"] == "custom" and saved_cons["items"] == {13454: 7, 3928: 1, 1710: 1}, saved_cons
+    assert lua_to_py(lua.globals().shopping)["WoW Tools Forever: Consumables"] == [
+        '"Greater Arcane Elixir";;7', '"Superior Healing Potion";;', '"Greater Healing Potion";;'
+    ], lua_to_py(lua.globals().shopping)
+
+    # Search shopping list uses live custom quantities.
+    lua.execute("AuctionHouseFrame.shown = true; searches = {}")
+    click(w.buy)
+    assert lua_to_py(lua.globals().searches) == [
+        ["Greater Arcane Elixir x7", "Superior Healing Potion", "Greater Healing Potion"]
+    ], lua_to_py(lua.globals().searches)
+    lua.execute("AuctionHouseFrame.shown = false")
+
+    # App sends an OLDER shopConfig: addon keeps its newer local edits.
+    older_ts = saved_cons["updated"] - 100
+    load_addon(lua, data=editable_data(
+        "e2", cons_cfg=f'shopConfig = {{ mode = "custom", updated = {older_ts}, items = {{ [3928] = 2 }} }},'
+    ))
+    lua.execute("advance(2)")
+    assert account(lua)["shopping"]["Tester"]["consumables"]["items"] == {13454: 7, 3928: 1, 1710: 1}
+
+    # App sends a NEWER shopConfig: addon adopts app's shopping list and updates Auctionator.
+    newer_ts = saved_cons["updated"] + 50
+    load_addon(lua, data=editable_data(
+        "e3", cons_cfg=f'shopConfig = {{ mode = "custom", updated = {newer_ts}, items = {{ [3928] = 15 }} }},'
+    ))
+    lua.execute("advance(2)")
+    adopted = account(lua)["shopping"]["Tester"]["consumables"]
+    assert adopted["mode"] == "custom" and adopted["updated"] == newer_ts and adopted["items"] == {3928: 15}, adopted
+    assert lua_to_py(lua.globals().shopping)["WoW Tools Forever: Consumables"] == [
+        '"Superior Healing Potion";;15'
+    ], lua_to_py(lua.globals().shopping)
+
+    # Reset button in-game switches back to auto with a newer timestamp (so App picks up the reset).
+    slash(lua, "show")
+    w = window(lua)
+    assert w.resetShop.shown
+    click(w.resetShop)
+    reset_cons = account(lua)["shopping"]["Tester"]["consumables"]
+    assert reset_cons["mode"] == "auto" and reset_cons["updated"] > newer_ts, reset_cons
+    assert not w.resetShop.shown
+    assert lua_to_py(lua.globals().shopping)["WoW Tools Forever: Consumables"] == [
+        '"Greater Arcane Elixir";;', '"Superior Healing Potion";;'
+    ], lua_to_py(lua.globals().shopping)
+    print("ok test_shopping_list_editing_and_sync")
+
+
 def test_toc():
     fields, files = toc()
     assert fields["Interface"] == "16001" and re.fullmatch(r"\d+\.\d+\.\d+", fields["Version"]), fields
@@ -1683,6 +1792,7 @@ if __name__ == "__main__":
     test_lists_search()
     test_lists_open_with_the_auction_house()
     test_shopping_lists()
+    test_shopping_list_editing_and_sync()
     test_tooltip_lines_and_vendor_hints()
     test_lists_without_or_with_bad_data()
     test_price_history()
