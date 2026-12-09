@@ -1532,7 +1532,7 @@ def test_locales():
     for key, text in texts["enUS"].items():
         assert re.findall(r"%\.?\d*[dsf]", text) == re.findall(r"%\.?\d*[dsf]", texts["deDE"][key]), key
     # Every text the code asks for exists.
-    code = read("WoWToolsForever.lua") + read("Lists.lua") + read("History.lua") + read("Minimap.lua") + read("Capture.lua")
+    code = "".join(read(f) for f in toc()[1] if f.endswith(".lua") and f != "Locales.lua")
     used = (set(re.findall(r"\bL\.(\w+)", code)) | set(re.findall(r'say\("(\w+)"', code))
             | set(re.findall(r'"(help\w+|\w+State)"', code)))
     assert used and used <= set(texts["enUS"]), used - set(texts["enUS"])

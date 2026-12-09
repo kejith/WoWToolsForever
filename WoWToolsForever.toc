@@ -16,6 +16,8 @@ AppData.lua
 SyncHistory.lua
 Locales.lua
 WoWToolsForever.lua
+ListsData.lua
+ListsUI.lua
 Lists.lua
 History.lua
 Minimap.lua
