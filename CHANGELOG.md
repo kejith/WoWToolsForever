@@ -4,6 +4,12 @@ All notable changes to WoW Tools Forever will be documented in this file.
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-12
+
+- Add multi-source live auction house price fallback in Price History (TradeSkillMaster, RECrystallize, Oribos Exchange, The Undermine Journal, Aux, AuctionDB, Auctioneer, AuctionLite, `GetAuctionBuyout`) when Auctionator has no scan history.
+- Add inline item filter box and "Shopping only" toggle to the Lists window, visible `/reload` sync notice for local shopping overrides, Up/Down arrow keyboard navigation in Price History search results, and direct empty-state action buttons (**Sync & Reload** and **Open Price History**).
+- Add Blizzard Settings panel integration, Addon Compartment support, LibDataBroker (`LDB`) launcher, tab hover tooltips, and larger click hit-rects on checkboxes and `+/-` quantity controls.
+- Fix sub-row tree connector alignment with shopping checkboxes, `OnHide` cleanup for resize grip and minimap drag, tooltip ownership guards, spyglass icon fallback, and pixel-snapped borders.
 - Split `Lists.lua` into `ListsData.lua`, `ListsUI.lua`, and `Lists.lua` for maintainability.
 
 ## [2.5.0] - 2026-12-03
