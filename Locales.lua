@@ -103,6 +103,11 @@ local L = {
     historyOffers = "Offers",
     historyDay = "%m/%d",
     historyDate = "%Y-%m-%d",
+    -- Blizzard Settings & empty-state actions
+    setListsLabel = "Auctionator shopping lists (/wtf lists)",
+    setTipsLabel = "Item tooltips & merchant hints (/wtf tips)",
+    setMinimapLabel = "Minimap button (/wtf minimap)",
+    syncReloadBtn = "Sync & Reload",
 }
 
 local translations = {
@@ -202,6 +207,10 @@ local translations = {
         historyOffers = "Angebote",
         historyDay = "%d.%m.",
         historyDate = "%d.%m.%Y",
+        setListsLabel = "Auctionator-Einkaufslisten (/wtf lists)",
+        setTipsLabel = "Item-Tooltips & Händlerhinweise (/wtf tips)",
+        setMinimapLabel = "Minimap-Button (/wtf minimap)",
+        syncReloadBtn = "Sync & Reload",
     },
 }
 

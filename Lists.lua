@@ -1186,13 +1186,13 @@ local function buildBlizzardSettings()
         settings().autoOpen = v
         if frame and frame.auto then frame.auto:SetChecked(v) end
     end)
-    addToggle("Auctionator Shopping Lists (/wtf lists)", function() return settings().lists ~= false end, function(v)
+    addToggle(L.setListsLabel, function() return settings().lists ~= false end, function(v)
         if ns.commands and ns.commands.lists then ns.commands.lists(v and "on" or "off") end
     end)
-    addToggle("Item Tooltips & Merchant Hints (/wtf tips)", function() return settings().tips ~= false end, function(v)
+    addToggle(L.setTipsLabel, function() return settings().tips ~= false end, function(v)
         if ns.commands and ns.commands.tips then ns.commands.tips(v and "on" or "off") end
     end)
-    addToggle("Minimap Button (/wtf minimap)", function() return settings().minimap ~= false end, function(v)
+    addToggle(L.setMinimapLabel, function() return settings().minimap ~= false end, function(v)
         if ns.commands and ns.commands.minimap then ns.commands.minimap(v and "on" or "off") end
     end)
 
@@ -1207,7 +1207,7 @@ local function buildBlizzardSettings()
     local syncBtn = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
     syncBtn:SetSize(150, 24)
     syncBtn:SetPoint("LEFT", openBtn, "RIGHT", 10, 0)
-    syncBtn:SetText("Sync & Reload")
+    syncBtn:SetText(L.syncReloadBtn)
     syncBtn:SetScript("OnClick", function()
         if ns.sync then ns.sync() end
     end)

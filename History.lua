@@ -890,8 +890,29 @@ local function buildSearchBox()
     box:SetScript("OnEditFocusLost", function() wrap.box:setBorder(T.border) end)
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     box:SetScript("OnEnterPressed", function(self)
-        if results[1] then showItem(results[1]) end
+        if results[1] then showItem(selected or results[1]) end
         self:ClearFocus()
+    end)
+    -- Up/Down arrow keyboard navigation through search results
+    box:SetScript("OnKeyDown", function(_, key)
+        if (key ~= "DOWN" and key ~= "UP") or #results == 0 then return end
+        local idx = 0
+        for i, id in ipairs(results) do
+            if id == selected then idx = i break end
+        end
+        if key == "DOWN" then
+            idx = (idx % #results) + 1
+        else
+            idx = idx <= 1 and #results or (idx - 1)
+        end
+        if idx - 1 < offset then
+            offset = idx - 1
+            refreshResults()
+        elseif idx > offset + resultRows then
+            offset = idx - resultRows
+            refreshResults()
+        end
+        showItem(results[idx])
     end)
     box:SetScript("OnTextChanged", function() search() end)
     wrap:SetScript("OnMouseDown", function() box:SetFocus() end)
