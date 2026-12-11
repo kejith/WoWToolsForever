@@ -1764,6 +1764,78 @@ def test_shopping_list_editing_and_sync():
     print("ok test_shopping_list_editing_and_sync")
 
 
+def test_lists_filter_sync_notice_and_empty_actions():
+    # 1. With app data: inline filterBox, shopping-only toggle, and filterNoMatch empty state.
+    lua = new_runtime()
+    load_addon(lua, data=app_data())
+    slash(lua, "show")
+    w = window(lua)
+    assert w.filterBox.shown and w.shopOnlyBtn.shown
+    assert not w.emptySyncBtn.shown and not w.emptyHistoryBtn.shown
+    assert not w.syncNotice.shown
+
+    all_rows = visible(lua)
+    assert any(r[0] == "item" and "Hat of Testing" in r[1] for r in all_rows), all_rows
+    assert any(r[0] == "item" and "Old Boots" in r[1] for r in all_rows), all_rows
+
+    # Type into filterBox: narrows to matching row + its section header only.
+    w.filterBox.SetText(w.filterBox, "Boots")
+    if w.filterBox.scripts.OnTextChanged:
+        w.filterBox.scripts.OnTextChanged(w.filterBox, True)
+    filtered = visible(lua)
+    items = [r for r in filtered if r[0] == "item"]
+    assert len(items) == 1 and "Old Boots" in items[0][1], filtered
+    assert w.empty.text == ""
+
+    # Non-matching query displays filterNoMatch empty state.
+    w.filterBox.SetText(w.filterBox, "NoSuchItemXYZ")
+    if w.filterBox.scripts.OnTextChanged:
+        w.filterBox.scripts.OnTextChanged(w.filterBox, True)
+    assert visible(lua) == []
+    assert "No items match" in w.empty.text, w.empty.text
+
+    # Clear filter and enable Shopping only toggle.
+    w.filterBox.SetText(w.filterBox, "")
+    if w.filterBox.scripts.OnTextChanged:
+        w.filterBox.scripts.OnTextChanged(w.filterBox, True)
+    click(w.shopOnlyBtn)
+    shop_items = [r for r in visible(lua) if r[0] == "item"]
+    assert len(shop_items) >= 1 and all(r[1].startswith("|cffffd100*|r ") for r in shop_items), shop_items
+    assert not any("Old Boots" in r[1] for r in shop_items), shop_items
+
+    # Custom shopping edit triggers visible syncNotice until reset.
+    lua_edit = new_runtime()
+    load_addon(lua_edit, data="""{
+      version = 1, generated = 1763500000, hash = "ed1", scanDate = "2026-11-18",
+      chars = { Tester = { lists = {
+        { key = "upgrades", title = "AH upgrades", note = "Budget", editable = true, sections = {
+          { title = "Head", rows = {
+            { id = 1001, name = "Sent Hat Name", q = 3, price = 40000, shop = true },
+            { id = 1003, name = "Old Boots", q = 2, price = 15000 },
+          } },
+        } },
+      } } },
+    }""")
+    slash(lua_edit, "show")
+    we = window(lua_edit)
+    assert not we.syncNotice.shown
+    click(we.rows[2].shopCheck)
+    assert we.syncNotice.shown and we.resetShop.shown
+    click(we.resetShop)
+    assert not we.syncNotice.shown and not we.resetShop.shown
+
+    # 2. Without app data: empty-state action buttons are shown and Open Price History works.
+    lua_empty = new_runtime()
+    load_addon(lua_empty, data="nil")
+    slash(lua_empty, "show")
+    w0 = window(lua_empty)
+    assert w0.emptySyncBtn.shown and w0.emptyHistoryBtn.shown
+    assert not w0.filterBox.shown and not w0.shopOnlyBtn.shown
+    click(w0.emptyHistoryBtn)
+    assert w0.historyTab.bar.shown and not w0.emptySyncBtn.shown and not w0.emptyHistoryBtn.shown
+    print("ok test_lists_filter_sync_notice_and_empty_actions")
+
+
 def test_toc():
     fields, files = toc()
     assert fields["Interface"] == "16001" and re.fullmatch(r"\d+\.\d+\.\d+", fields["Version"]), fields
@@ -1790,6 +1862,7 @@ if __name__ == "__main__":
     test_lists_window()
     test_lists_window_resize()
     test_lists_search()
+    test_lists_filter_sync_notice_and_empty_actions()
     test_lists_open_with_the_auction_house()
     test_shopping_lists()
     test_shopping_list_editing_and_sync()

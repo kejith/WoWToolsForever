@@ -62,6 +62,8 @@ local historyMode = false -- the price history tab is on screen instead of a lis
 local autoOpened = false
 local HISTORY = "history" -- settings().tab of the price history tab
 local visibleRows = 16  -- rows that fit the window's height
+local filterText = ""   -- live search query for current list
+local shopOnly = false  -- toggle: show only shopping-list rows in current list
 
 local function maxOffset()
     return math.max(0, #entries - visibleRows)
@@ -189,18 +191,104 @@ local function shopRows(list)
     return shopRowsFor(list)
 end
 
+local function hasLocalShopOverrides()
+    local perChar = shoppingStore(false)
+    if type(perChar) ~= "table" then return false end
+    for _, cfg in pairs(perChar) do
+        if type(cfg) == "table" and cfg.mode == "custom" then return true end
+    end
+    return false
+end
+
 local function updateFooterShoppingButtons()
     if not frame then return end
     frame.buy:SetEnabled(#shopRows(current) > 0)
+    local isCustom = false
     if frame.resetShop then
         local cfg = current and isEditableList(current) and getSavedShop(current.key) or nil
-        frame.resetShop:SetShown(not historyMode and cfg ~= nil and cfg.mode == "custom")
+        isCustom = (cfg ~= nil and cfg.mode == "custom")
+        frame.resetShop:SetShown(not historyMode and isCustom)
     end
+    if frame.syncNotice then
+        local showNotice = not historyMode and (isCustom or hasLocalShopOverrides())
+        frame.syncNotice:ClearAllPoints()
+        local anchor = (isCustom and frame.resetShop) or frame.buy
+        frame.syncNotice:SetPoint("RIGHT", anchor, "LEFT", -10, 0)
+        frame.syncNotice:SetShown(showNotice)
+    end
+end
+
+local function matchesFilter(list, row)
+    if shopOnly and not effectiveShop(list, row) then return false end
+    if filterText == "" then return true end
+    local q = filterText:lower()
+    local nm = shownName(row):lower()
+    if nm:find(q, 1, true) then return true end
+    local inf = expand(row.info):lower()
+    if inf:find(q, 1, true) then return true end
+    if row.id and tostring(row.id) == q then return true end
+    return false
+end
+
+local function rebuildEntries()
+    entries, offset = {}, 0
+    local totalRows = 0
+    if current then
+        for _, section in ipairs(current.sections) do
+            if type(section) == "table" then
+                local sectionRows = rowsOf(section)
+                local matched = {}
+                for _, row in ipairs(sectionRows) do
+                    totalRows = totalRows + 1
+                    if matchesFilter(current, row) then
+                        matched[#matched + 1] = row
+                    end
+                end
+                if #matched > 0 then
+                    entries[#entries + 1] = { header = section }
+                    for n, row in ipairs(matched) do
+                        entries[#entries + 1] = { row = row, stripe = n % 2 == 0 }
+                    end
+                end
+            end
+        end
+    end
+    if frame and frame.empty then
+        if current then
+            if totalRows > 0 and #entries == 0 and (filterText ~= "" or shopOnly) then
+                frame.empty:SetText(L.filterNoMatch)
+            else
+                frame.empty:SetText("")
+            end
+        end
+    end
+end
+
+local function updateShopOnlyButton()
+    if not (frame and frame.shopOnlyBtn) then return end
+    local btn = frame.shopOnlyBtn
+    if shopOnly then
+        btn.box:setBg(THEME.primary)
+        btn.box:setBorder(THEME.gold)
+        btn.label:SetTextColor(THEME.gold[1], THEME.gold[2], THEME.gold[3])
+    else
+        btn.box:setBg(THEME.ghost)
+        btn.box:setBorder(THEME.borderSubtle)
+        btn.label:SetTextColor(THEME.muted[1], THEME.muted[2], THEME.muted[3])
+    end
+end
+
+local function updateEmptyActions()
+    if not frame then return end
+    local showEmptyBtns = (not historyMode) and (current == nil)
+    if frame.emptySyncBtn then frame.emptySyncBtn:SetShown(showEmptyBtns) end
+    if frame.emptyHistoryBtn then frame.emptyHistoryBtn:SetShown(showEmptyBtns and frame.history ~= nil) end
 end
 
 local function onShoppingEdited()
     settings().synced = nil
     updateFooterShoppingButtons()
+    if shopOnly then rebuildEntries() end
     refreshRows()
     pcall(syncShoppingLists)
 end
@@ -265,8 +353,17 @@ local function markTabs(chosen)
 end
 
 local function showList(list)
+    if list ~= current then
+        filterText = ""
+        shopOnly = false
+        if frame.filterBox then
+            frame.filterBox.quiet = true
+            frame.filterBox:SetText("")
+            frame.filterBox.quiet = false
+            if frame.filterPlaceholder then frame.filterPlaceholder:Show() end
+        end
+    end
     current, historyMode = list, false
-    entries, offset = {}, 0
     if ns.history then ns.history.hide() end
     frame.body:Show()
     frame.buy:Show()
@@ -274,23 +371,40 @@ local function showList(list)
     local chosen
     if list then
         settings().tab = list.key
-        for _, section in ipairs(list.sections) do
-            if type(section) == "table" then
-                entries[#entries + 1] = { header = section }
-                for n, row in ipairs(rowsOf(section)) do
-                    entries[#entries + 1] = { row = row, stripe = n % 2 == 0 } -- every other row of a section
-                end
-            end
-        end
         for _, tab in ipairs(frame.tabs) do
             if tab.list == list then chosen = tab end
         end
     end
+    rebuildEntries()
     markTabs(chosen)
+    local hasList = list ~= nil
+    if frame.filterBox then frame.filterBox:SetShown(hasList) end
+    if frame.shopOnlyBtn then
+        frame.shopOnlyBtn:SetShown(hasList)
+        updateShopOnlyButton()
+    end
     local noteText = list and expand(list.note) or ""
+    local showHint = list and noteText == ""
+    frame.note:ClearAllPoints()
+    frame.note:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -(TITLE_H + TABS_H + 7))
+    if hasList and frame.shopOnlyBtn then
+        frame.note:SetPoint("RIGHT", frame.shopOnlyBtn, "LEFT", -8, 0)
+    else
+        frame.note:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -(TITLE_H + TABS_H + 7))
+    end
     frame.note:SetText(noteText)
-    frame.hint:SetText((list and noteText == "") and L.rowHint or "")
+    frame.note:SetShown(not showHint)
+    frame.hint:ClearAllPoints()
+    frame.hint:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -(TITLE_H + TABS_H + 7))
+    if hasList and frame.shopOnlyBtn then
+        frame.hint:SetPoint("RIGHT", frame.shopOnlyBtn, "LEFT", -8, 0)
+    else
+        frame.hint:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -(TITLE_H + TABS_H + 7))
+    end
+    frame.hint:SetText(showHint and L.rowHint or "")
+    frame.hint:SetShown(showHint and true or false)
     updateFooterShoppingButtons()
+    updateEmptyActions()
     refreshRows()
 end
 
@@ -303,11 +417,20 @@ local function showHistory()
     refreshRows()
     markTabs(frame.historyTab)
     frame.body:Hide()
+    if frame.filterBox then frame.filterBox:Hide() end
+    if frame.shopOnlyBtn then frame.shopOnlyBtn:Hide() end
+    frame.note:ClearAllPoints()
+    frame.note:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -(TITLE_H + TABS_H + 7))
+    frame.note:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -(TITLE_H + TABS_H + 7))
     frame.note:SetText(L.historyNote)
+    frame.note:Show()
     frame.hint:SetText("")
+    frame.hint:Hide()
     frame.buy:Hide()
     if frame.resetShop then frame.resetShop:Hide() end
+    if frame.syncNotice then frame.syncNotice:Hide() end
     frame.empty:Hide()
+    updateEmptyActions()
     ns.history.show()
 end
 
@@ -747,6 +870,61 @@ local function buildTopStrips()
     frame.tabSep:SetSize(1, 16)
     frame.tabSep:Hide()
 
+    -- Compact inline list filter box & "Shopping only" toggle on the right of the note strip.
+    local filterBox = CreateFrame("EditBox", nil, frame)
+    filterBox:SetSize(136, 18)
+    filterBox:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -(TITLE_H + TABS_H + 4))
+    filterBox:SetAutoFocus(false)
+    filterBox:SetFontObject("GameFontHighlightSmall")
+    if filterBox.SetTextInsets then filterBox:SetTextInsets(6, 6, 0, 0) end
+    filterBox.box = frameBox(filterBox, THEME.panel, THEME.borderSubtle)
+    local placeholder = filterBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    placeholder:SetPoint("LEFT", filterBox, "LEFT", 6, 0)
+    placeholder:SetText(L.filterPlaceholder)
+    placeholder:SetTextColor(THEME.dim[1], THEME.dim[2], THEME.dim[3])
+    frame.filterPlaceholder = placeholder
+    filterBox:SetScript("OnTextChanged", function(self)
+        local txt = str(self:GetText()) or ""
+        placeholder:SetShown(txt == "")
+        if self.quiet then return end
+        filterText = txt:match("^%s*(.-)%s*$") or ""
+        rebuildEntries()
+        refreshRows()
+    end)
+    filterBox:SetScript("OnEscapePressed", function(self)
+        if (str(self:GetText()) or "") ~= "" then
+            self:SetText("")
+        end
+        self:ClearFocus()
+    end)
+    filterBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    filterBox:SetScript("OnEditFocusGained", function(self) self.box:setBorder(THEME.borderHi) end)
+    filterBox:SetScript("OnEditFocusLost", function(self) self.box:setBorder(THEME.borderSubtle) end)
+    filterBox:Hide()
+    frame.filterBox = filterBox
+
+    local shopOnlyBtn = flatButton(frame, "ghost", { font = "GameFontHighlightSmall" })
+    shopOnlyBtn:SetText(L.shopOnlyLabel)
+    shopOnlyBtn:SetSize(math.max(88, (textWidth(shopOnlyBtn, shopOnlyBtn.label) or 74) + 16), 18)
+    shopOnlyBtn:SetPoint("RIGHT", filterBox, "LEFT", -6, 0)
+    shopOnlyBtn:SetScript("OnClick", function()
+        shopOnly = not shopOnly
+        updateShopOnlyButton()
+        rebuildEntries()
+        refreshRows()
+    end)
+    shopOnlyBtn.onEnterExtra = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(L.shopOnlyLabel)
+        GameTooltip:AddLine(L.shopOnlyHint, 1, 1, 1, true)
+        GameTooltip:Show()
+    end
+    shopOnlyBtn.onLeaveExtra = function()
+        if GameTooltip and GameTooltip:IsOwned(shopOnlyBtn) then GameTooltip:Hide() end
+    end
+    shopOnlyBtn:Hide()
+    frame.shopOnlyBtn = shopOnlyBtn
+
     frame.note = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     frame.note:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -(TITLE_H + TABS_H + 7))
     frame.note:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -(TITLE_H + TABS_H + 7))
@@ -760,6 +938,7 @@ local function buildTopStrips()
     frame.hint:SetJustifyH("LEFT")
     frame.hint:SetWordWrap(false)
     frame.hint:SetTextColor(THEME.dim[1], THEME.dim[2], THEME.dim[3])
+    frame.hint:Hide()
 end
 
 local function buildBottomBar()
@@ -831,6 +1010,30 @@ local function buildBottomBar()
     resetBtn.onLeaveExtra = function() GameTooltip:Hide() end
     resetBtn:Hide()
     frame.resetShop = resetBtn
+
+    -- Visible amber notice when local shopping-list overrides await /reload sync to the desktop app.
+    local syncNotice = CreateFrame("Button", nil, frame)
+    syncNotice:SetHeight(20)
+    syncNotice:SetPoint("RIGHT", resetBtn, "LEFT", -10, 0)
+    syncNotice.label = syncNotice:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    syncNotice.label:SetPoint("RIGHT", syncNotice, "RIGHT", 0, 0)
+    syncNotice.label:SetText(L.syncReloadPending)
+    syncNotice.label:SetTextColor(1, 0.78, 0.25)
+    syncNotice:SetWidth(math.max(120, (textWidth(syncNotice, syncNotice.label) or 140) + 6))
+    syncNotice:SetScript("OnClick", function()
+        if ns.sync then ns.sync() end
+    end)
+    syncNotice:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(L.syncReloadPending, 1, 0.82, 0)
+        GameTooltip:AddLine(L.syncReloadPendingHint, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    syncNotice:SetScript("OnLeave", function(self)
+        if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    syncNotice:Hide()
+    frame.syncNotice = syncNotice
 end
 
 local function newTab(onClick)
@@ -922,9 +1125,28 @@ local function buildWindow()
 
     frame.rows = {}
     frame.empty = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    frame.empty:SetPoint("CENTER", body, "CENTER", 0, 0)
+    frame.empty:SetPoint("CENTER", body, "CENTER", 0, 16)
     frame.empty:SetSpacing(4)
     frame.empty:SetTextColor(THEME.muted[1], THEME.muted[2], THEME.muted[3])
+
+    -- Empty-state action buttons when AppData.lua has no lists for this character yet.
+    local emptySyncBtn = flatButton(body, "primary", { font = "GameFontNormal" })
+    emptySyncBtn:SetText(L.syncReloadBtn)
+    emptySyncBtn:SetSize(math.max(130, (textWidth(emptySyncBtn, emptySyncBtn.label) or 100) + 26), 24)
+    emptySyncBtn:SetPoint("TOPRIGHT", frame.empty, "BOTTOM", -6, -14)
+    emptySyncBtn:SetScript("OnClick", function()
+        if ns.sync then ns.sync() end
+    end)
+    emptySyncBtn:Hide()
+    frame.emptySyncBtn = emptySyncBtn
+
+    local emptyHistoryBtn = flatButton(body, "ghost", { font = "GameFontNormal" })
+    emptyHistoryBtn:SetText(L.openPriceHistory)
+    emptyHistoryBtn:SetSize(math.max(140, (textWidth(emptyHistoryBtn, emptyHistoryBtn.label) or 110) + 26), 24)
+    emptyHistoryBtn:SetPoint("TOPLEFT", frame.empty, "BOTTOM", 6, -14)
+    emptyHistoryBtn:SetScript("OnClick", function() showHistory() end)
+    emptyHistoryBtn:Hide()
+    frame.emptyHistoryBtn = emptyHistoryBtn
 
     frame.slider = modernSlider(body, 8, scrollTo)
     frame.slider:SetPoint("TOPRIGHT", body, "TOPRIGHT", -4, -ROW_PAD)

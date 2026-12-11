@@ -103,11 +103,18 @@ local L = {
     historyOffers = "Offers",
     historyDay = "%m/%d",
     historyDate = "%Y-%m-%d",
-    -- Blizzard Settings & empty-state actions
+    -- Blizzard Settings, list filter & empty-state actions
     setListsLabel = "Auctionator shopping lists (/wtf lists)",
     setTipsLabel = "Item tooltips & merchant hints (/wtf tips)",
     setMinimapLabel = "Minimap button (/wtf minimap)",
     syncReloadBtn = "Sync & Reload",
+    openPriceHistory = "Open Price History",
+    filterPlaceholder = "Filter items...",
+    shopOnlyLabel = "Shopping only",
+    shopOnlyHint = "Show only items marked for the shopping list (*).",
+    filterNoMatch = "No items match the current filter.",
+    syncReloadPending = "Unsynced list edits (/reload)",
+    syncReloadPendingHint = "You changed shopping list checkboxes or quantities. Type /reload so the desktop app picks up your changes.",
 }
 
 local translations = {
@@ -211,6 +218,13 @@ local translations = {
         setTipsLabel = "Item-Tooltips & Händlerhinweise (/wtf tips)",
         setMinimapLabel = "Minimap-Button (/wtf minimap)",
         syncReloadBtn = "Sync & Reload",
+        openPriceHistory = "Preisverlauf öffnen",
+        filterPlaceholder = "Items filtern...",
+        shopOnlyLabel = "Nur Einkaufsliste",
+        shopOnlyHint = "Zeigt nur Items auf der Einkaufsliste (*).",
+        filterNoMatch = "Keine Items passen zum aktuellen Filter.",
+        syncReloadPending = "Lokale Änderungen (/reload)",
+        syncReloadPendingHint = "Du hast Einkaufslisten-Häkchen oder Mengen geändert. /reload eingeben, damit die Desktop-App die Änderungen übernimmt.",
     },
 }
 
