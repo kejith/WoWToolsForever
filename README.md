@@ -128,11 +128,11 @@ Texts live in `Locales.lua`. English is the default; a language only lists what 
 
 ## Releases
 
-Releases are automatic. Raise `## Version:` in `WoWToolsForever.toc` and push to `main`:
+Releases are automatic. Raise `## Version:` in `WoWToolsForever.toc`, add a matching `## [<version>] - YYYY-MM-DD` section to `CHANGELOG.md`, and push to `main`:
 
 1. The CI workflow runs the tests and builds the zip.
 2. If the version has no tag yet, CI creates the tag `v<version>` and starts the release workflow.
-3. The release workflow builds `WoWToolsForever-v<version>.zip` with the [BigWigs packager](https://github.com/BigWigsMods/packager), checks it and publishes it as a GitHub release with the commits since the last release as notes.
+3. The release workflow extracts that version's section from `CHANGELOG.md` (or uses the optional `workflow_dispatch` `changelog` input, falling back to git commits if omitted), builds `WoWToolsForever-v<version>.zip` with the [BigWigs packager](https://github.com/BigWigsMods/packager), checks it, and publishes it with the Markdown changelog to GitHub Releases, CurseForge, and Wago.
 
 A tag pushed by hand (`git tag v<version> && git push origin v<version>`) starts the same release workflow. The tag must match the version in the `.toc`. `.pkgmeta` lists what stays out of the zip.
 

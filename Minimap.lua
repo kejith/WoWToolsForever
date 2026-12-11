@@ -137,6 +137,13 @@ local function buildButton()
         self:SetScript("OnUpdate", nil)
         icon:SetPoint("CENTER", button, "CENTER", 0, 1)
     end)
+    button:SetScript("OnHide", function(self)
+        if self.dragging then
+            self.dragging = false
+            self:SetScript("OnUpdate", nil)
+            icon:SetPoint("CENTER", button, "CENTER", 0, 1)
+        end
+    end)
 
     button:SetScript("OnClick", function(_, mouseButton)
         if mouseButton == "RightButton" then
@@ -169,6 +176,24 @@ local function buildButton()
     local ui = uiSettings()
     positionButton(ui.minimapAngle)
     button:SetShown(ui.minimap ~= false)
+
+    if type(LibStub) == "function" then
+        local ok, ldb = pcall(LibStub, "LibDataBroker-1.1", true)
+        if ok and type(ldb) == "table" and type(ldb.NewDataObject) == "function" then
+            ldb:NewDataObject("WoWToolsForever", {
+                type = "launcher",
+                label = L.windowTitle,
+                icon = ICON,
+                OnClick = function(_, mouseButton)
+                    if mouseButton == "RightButton" then
+                        if ns.commands and ns.commands.price then ns.commands.price("") end
+                    elseif ns.commands and ns.commands.show then
+                        ns.commands.show()
+                    end
+                end,
+            })
+        end
+    end
 end
 
 ns.minimap = {

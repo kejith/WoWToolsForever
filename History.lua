@@ -66,6 +66,72 @@ local function hasData()
     return database() ~= nil or syncStore() ~= nil
 end
 
+-- Live multi-source current price lookup (TSM, RECrystallize, OE, TUJ, Aux, Auctioneer, AuctionDB, AuctionLite, GetAuctionBuyout).
+local function livePriceQuote(id)
+    if not id then return nil, nil end
+    local link = select(2, U.try(C_Item and C_Item.GetItemInfo, id)) or ("item:" .. tostring(id))
+    local now = (time and time()) or 0
+    local quotes = {}
+    local function add(src, price, age, prio)
+        if type(price) == "number" and price > 0 then
+            local normAge = nil
+            if type(age) == "number" and age >= 0 then
+                normAge = (age > 1000000000 and now > 0) and math.max(0, now - age) or age
+            end
+            quotes[#quotes + 1] = { source = src, price = math.floor(price + 0.5), age = normAge, prio = prio }
+        end
+    end
+    if type(Auctionator) == "table" and type(Auctionator.API) == "table" and type(Auctionator.API.v1) == "table" then
+        local api = Auctionator.API.v1
+        local p = U.num(U.try(api.GetAuctionPriceByItemID, "WoWToolsForever", id)) or U.num(U.try(api.GetAuctionPriceByItemLink, "WoWToolsForever", link))
+        local days = U.num(U.try(api.GetAuctionAgeByItemID, "WoWToolsForever", id)) or U.num(U.try(api.GetAuctionAgeByItemLink, "WoWToolsForever", link))
+        add("Auctionator", p, days and (days * DAY) or nil, 1)
+    end
+    if type(TSM_API) == "table" and type(TSM_API.GetCustomPriceValue) == "function" then
+        local itemStr = (TSM_API.ToItemString and U.str(U.try(TSM_API.ToItemString, link))) or ("i:" .. tostring(id))
+        local p = U.num(U.try(TSM_API.GetCustomPriceValue, "DBRecent", itemStr))
+            or U.num(U.try(TSM_API.GetCustomPriceValue, "DBMinBuyout", itemStr))
+            or U.num(U.try(TSM_API.GetCustomPriceValue, "DBMarket", itemStr))
+        add("TSM", p, nil, 2)
+    end
+    if type(RECrystallize_PriceCheck) == "function" then
+        local ok, p, ts = pcall(RECrystallize_PriceCheck, link)
+        if ok then add("RECrystallize", U.num(p), U.num(ts), 3) end
+    end
+    if type(OEMarketInfo) == "function" then
+        local ok, info = pcall(OEMarketInfo, id)
+        if ok and type(info) == "table" then add("Oribos Exchange", U.num(info.market or info.region), U.num(info.age), 4) end
+    end
+    if type(TUJMarketInfo) == "function" then
+        local ok, info = pcall(TUJMarketInfo, id)
+        if ok and type(info) == "table" then add("Undermine Journal", U.num(info.recent or info.market), U.num(info.age), 5) end
+    end
+    if type(_G.aux) == "table" and type(_G.aux.core) == "table" and type(_G.aux.core.history) == "table" then
+        local fn = _G.aux.core.history.value or _G.aux.core.history.market_value
+        if type(fn) == "function" then add("Aux", U.num(U.try(fn, tostring(id) .. ":0")), nil, 6) end
+    end
+    if type(AucAdvanced) == "table" and type(AucAdvanced.API) == "table" and type(AucAdvanced.API.GetMarketValue) == "function" then
+        add("Auctioneer", U.num(U.try(AucAdvanced.API.GetMarketValue, link)), nil, 7)
+    end
+    if type(AuctionDB) == "table" and type(AuctionDB.AHGetAuctionInfoByLink) == "function" then
+        local ok, info = pcall(AuctionDB.AHGetAuctionInfoByLink, AuctionDB, link)
+        if ok and type(info) == "table" then add("AuctionDB", U.num(info.minBuyout or info.price), U.num(info.lastScan or info.seen), 8) end
+    end
+    if type(AuctionLite) == "table" and type(AuctionLite.GetAuctionValue) == "function" then
+        add("AuctionLite", U.num(U.try(AuctionLite.GetAuctionValue, AuctionLite, link)), nil, 9)
+    end
+    if #quotes == 0 and type(GetAuctionBuyout) == "function" then
+        add("GetAuctionBuyout", U.num(U.try(GetAuctionBuyout, link)), nil, 10)
+    end
+    if #quotes == 0 then return nil, nil end
+    table.sort(quotes, function(a, b)
+        local aa, ba = a.age or 999999999, b.age or 999999999
+        if math.abs(aa - ba) >= 3600 then return aa < ba end
+        return a.prio < b.prio
+    end)
+    return quotes[1].price, quotes[1].source
+end
+
 local function parseSyncItem(id)
     local s = syncStore()
     local raw = s and s.items[id]
@@ -536,7 +602,9 @@ local function hover(plot)
     if not found then
         plot.marker:Hide()
         plot.hoverDot:Hide()
-        GameTooltip:Hide()
+        if GameTooltip and (not GameTooltip.IsOwned or GameTooltip:IsOwned(plot)) then
+            GameTooltip:Hide()
+        end
         return
     end
     local px = (found.day - plot.first + 0.5) * plot.slot
@@ -594,8 +662,13 @@ local function showItem(id)
     U.setIcon(panel.item.icon, U.num(U.try(C_Item and C_Item.GetItemIconByID, id)), itemQuality(id))
     panel.title:SetText(colored(id))
     local days, last = draw(id)
+    local liveP, liveSrc = livePriceQuote(id)
     if #days == 0 then
-        panel.summary:SetText("")
+        if liveP and liveSrc then
+            panel.summary:SetText(liveSrc .. ": " .. U.coins(liveP))
+        else
+            panel.summary:SetText("")
+        end
         panel.change:SetText("")
         return
     end
@@ -606,7 +679,11 @@ local function showItem(id)
         lowest = (not lowest or d.low < lowest) and d.low or lowest
         highest = (not highest or d.low > highest) and d.low or highest
     end
-    panel.summary:SetText(L.historyLast:format(dayText(newest.day), U.coins(last or newest.low)))
+    local sumTxt = L.historyLast:format(dayText(newest.day), U.coins(last or newest.low))
+    if liveP and liveSrc and liveSrc ~= "Auctionator" then
+        sumTxt = sumTxt .. "  ·  " .. liveSrc .. ": " .. U.coins(liveP)
+    end
+    panel.summary:SetText(sumTxt)
     panel.change:SetText(L.historyStats:format(#days, shortCoins(lowest), shortCoins(highest),
         shortCoins(sum / #days), percent(days[1].low, newest.low)))
 end
@@ -778,7 +855,8 @@ local function buildSearchBox()
     if U.hasAtlas(U.MAGNIFIER) then
         glass:SetAtlas(U.MAGNIFIER)
     else
-        glass:SetTexture(U.QUESTION_MARK)
+        glass:SetTexture("Interface\\Icons\\INV_Misc_Spyglass_03")
+        glass:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     end
     glass:SetVertexColor(T.muted[1], T.muted[2], T.muted[3], 0.9)
 
@@ -945,14 +1023,18 @@ local function build(parent, content)
     plot.empty:SetPoint("CENTER", panel.frame, "CENTER", 0, 0)
     plot.empty:SetSpacing(4)
     plot.empty:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
-    plot:SetScript("OnEnter", function(self) self:SetScript("OnUpdate", hover) end)
-    plot:SetScript("OnLeave", function(self)
+    local function clearPlotHover(self)
         self:SetScript("OnUpdate", nil)
         self.hovered = nil
         self.marker:Hide()
         self.hoverDot:Hide()
-        GameTooltip:Hide()
-    end)
+        if GameTooltip and (not GameTooltip.IsOwned or GameTooltip:IsOwned(self)) then
+            GameTooltip:Hide()
+        end
+    end
+    plot:SetScript("OnEnter", function(self) self:SetScript("OnUpdate", hover) end)
+    plot:SetScript("OnLeave", clearPlotHover)
+    plot:SetScript("OnHide", clearPlotHover)
     panel.plot = plot
 
     -- Right column bottom: statistics and legend card.

@@ -126,12 +126,20 @@ local function refreshRows()
             if editable then
                 line.shopCheck:SetChecked(isShop)
             end
-            line.branchV:SetShown(row.sub and true or false)
-            line.branchH:SetShown(row.sub and true or false)
-            local iconSize = row.sub and SUB_ICON_SIZE or ICON_SIZE
+            local isSub = row.sub and true or false
+            line.branchV:SetShown(isSub)
+            line.branchH:SetShown(isSub)
+            if isSub then
+                local bx = editable and 26 or 12
+                line.branchV:ClearAllPoints()
+                line.branchV:SetPoint("TOPLEFT", line, "TOPLEFT", bx, 0)
+                line.branchH:ClearAllPoints()
+                line.branchH:SetPoint("LEFT", line, "LEFT", bx, 0)
+            end
+            local iconSize = isSub and SUB_ICON_SIZE or ICON_SIZE
             line.icon:SetSize(iconSize, iconSize)
             line.icon:ClearAllPoints()
-            local iconLeft = row.sub and INDENT or (editable and 28 or 8)
+            local iconLeft = isSub and (editable and 40 or INDENT) or (editable and 28 or 8)
             line.icon:SetPoint("LEFT", line, "LEFT", iconLeft, 0)
             setIcon(line.icon, num(try(C_Item and C_Item.GetItemIconByID, row.id)), num(row.q))
             line.name:SetText((isShop and "|cffffd100*|r " or "") .. shownName(row))
@@ -440,6 +448,7 @@ local function buildRow(parent, index)
     -- Modern flat checkbox to toggle an item on/off the shopping list (editable lists only).
     local shopCheck = CreateFrame("CheckButton", nil, line)
     shopCheck:SetSize(14, 14)
+    if shopCheck.SetHitRectInsets then shopCheck:SetHitRectInsets(-4, -4, -4, -4) end
     shopCheck:SetPoint("LEFT", line, "LEFT", 8, 0)
     shopCheck.box = frameBox(shopCheck, THEME.panel, THEME.border)
     local checkTex = shopCheck:CreateTexture(nil, "OVERLAY")
@@ -496,6 +505,7 @@ local function buildRow(parent, index)
     -- Compact +/- quantity buttons for consumables on the shopping list.
     local qtyPlus = flatButton(line, "ghost", { font = "GameFontHighlightSmall" })
     qtyPlus:SetSize(16, 16)
+    if qtyPlus.SetHitRectInsets then qtyPlus:SetHitRectInsets(-2, -2, -3, -3) end
     qtyPlus:SetPoint("RIGHT", line.info, "LEFT", -8, 0)
     qtyPlus:SetText("+")
     qtyPlus:SetScript("OnClick", function()
@@ -519,6 +529,7 @@ local function buildRow(parent, index)
 
     local qtyMinus = flatButton(line, "ghost", { font = "GameFontHighlightSmall" })
     qtyMinus:SetSize(16, 16)
+    if qtyMinus.SetHitRectInsets then qtyMinus:SetHitRectInsets(-2, -2, -3, -3) end
     qtyMinus:SetPoint("RIGHT", line.count, "LEFT", -2, 0)
     qtyMinus:SetText("-")
     qtyMinus:SetScript("OnClick", function()
@@ -656,7 +667,15 @@ local function buildGrip()
     grip:SetScript("OnLeave", function()
         for _, dot in ipairs(dots) do colorTex(dot, THEME.border) end
         if type(SetCursor) == "function" then pcall(SetCursor, nil) end
-        GameTooltip:Hide()
+        if GameTooltip and GameTooltip:IsOwned(grip) then GameTooltip:Hide() end
+    end)
+    grip:SetScript("OnHide", function()
+        if frame.sizing then
+            frame.sizing = false
+            frame:StopMovingOrSizing()
+        end
+        for _, dot in ipairs(dots) do colorTex(dot, THEME.border) end
+        if type(SetCursor) == "function" then pcall(SetCursor, nil) end
     end)
     return grip
 end
@@ -833,10 +852,17 @@ local function newTab(onClick)
     tab:SetScript("OnEnter", function(self)
         self.hovered = true
         paintTab(self)
+        local txt = self.label and self.label.GetText and self.label:GetText()
+        if txt and txt ~= "" and GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(txt, 1, 0.82, 0)
+            GameTooltip:Show()
+        end
     end)
     tab:SetScript("OnLeave", function(self)
         self.hovered = false
         paintTab(self)
+        if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
     tab:SetScript("OnClick", function(self)
         playTabSound()
@@ -1107,6 +1133,99 @@ function ns.listStatus()
         print(L.statusLists:format(#lists, num(data.generated) and date("%Y-%m-%d %H:%M", data.generated) or "?"))
     end
 end
+
+-- Blizzard Addon Compartment callbacks (ensures click access even if minimap icon is hidden)
+function WoWToolsForever_OnAddonCompartmentClick(_, button)
+    if button == "RightButton" then
+        if ns.commands and ns.commands.price then ns.commands.price("") end
+    elseif ns.commands and ns.commands.show then
+        ns.commands.show()
+    end
+end
+
+function WoWToolsForever_OnAddonCompartmentEnter(_, menuButton)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(menuButton or UIParent, "ANCHOR_LEFT")
+    GameTooltip:SetText(L.windowTitle, 1, 0.82, 0)
+    GameTooltip:AddLine(L.minimapLeft, 1, 1, 1)
+    GameTooltip:AddLine(L.minimapRight, 1, 1, 1)
+    GameTooltip:Show()
+end
+
+function WoWToolsForever_OnAddonCompartmentLeave()
+    if GameTooltip then GameTooltip:Hide() end
+end
+
+-- Blizzard Settings panel exposing all WoWToolsForever toggles & Sync action in GUI
+local blizzPanelBuilt = false
+local function buildBlizzardSettings()
+    if blizzPanelBuilt then return end
+    blizzPanelBuilt = true
+    local p = CreateFrame("Frame")
+    p.name = "WoW Tools Forever"
+
+    local title = p:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16)
+    title:SetText(L.windowTitle)
+
+    local checks = {}
+    local y = -48
+    local function addToggle(labelText, getFn, setFn)
+        local cb = CreateFrame("CheckButton", nil, p, "UICheckButtonTemplate")
+        cb:SetSize(24, 24)
+        cb:SetPoint("TOPLEFT", 16, y)
+        if cb.Text then cb.Text:SetText(labelText) end
+        cb:SetScript("OnClick", function(self)
+            setFn(self:GetChecked() and true or false)
+        end)
+        checks[#checks + 1] = { cb = cb, get = getFn }
+        y = y - 28
+    end
+
+    addToggle(L.autoOpen, function() return settings().autoOpen ~= false end, function(v)
+        settings().autoOpen = v
+        if frame and frame.auto then frame.auto:SetChecked(v) end
+    end)
+    addToggle("Auctionator Shopping Lists (/wtf lists)", function() return settings().lists ~= false end, function(v)
+        if ns.commands and ns.commands.lists then ns.commands.lists(v and "on" or "off") end
+    end)
+    addToggle("Item Tooltips & Merchant Hints (/wtf tips)", function() return settings().tips ~= false end, function(v)
+        if ns.commands and ns.commands.tips then ns.commands.tips(v and "on" or "off") end
+    end)
+    addToggle("Minimap Button (/wtf minimap)", function() return settings().minimap ~= false end, function(v)
+        if ns.commands and ns.commands.minimap then ns.commands.minimap(v and "on" or "off") end
+    end)
+
+    local openBtn = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+    openBtn:SetSize(150, 24)
+    openBtn:SetPoint("TOPLEFT", 16, y - 8)
+    openBtn:SetText(L.windowTitle)
+    openBtn:SetScript("OnClick", function()
+        if ns.commands and ns.commands.show then ns.commands.show() end
+    end)
+
+    local syncBtn = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+    syncBtn:SetSize(150, 24)
+    syncBtn:SetPoint("LEFT", openBtn, "RIGHT", 10, 0)
+    syncBtn:SetText("Sync & Reload")
+    syncBtn:SetScript("OnClick", function()
+        if ns.sync then ns.sync() end
+    end)
+
+    p:SetScript("OnShow", function()
+        for _, item in ipairs(checks) do
+            if item.cb.SetChecked then item.cb:SetChecked(item.get() and true or false) end
+        end
+    end)
+
+    if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
+        local ok, cat = pcall(Settings.RegisterCanvasLayoutCategory, p, p.name)
+        if ok and cat then pcall(Settings.RegisterAddOnCategory, cat) end
+    elseif InterfaceOptions_AddCategory then
+        pcall(InterfaceOptions_AddCategory, p)
+    end
+end
+pcall(buildBlizzardSettings)
 
 ns.listsCapture = {
     isShown = function() return frame ~= nil and frame:IsShown() or false end,
