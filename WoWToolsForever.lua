@@ -162,7 +162,9 @@ local function collectStats()
     s.parry = num(try(GetParryChance))
     s.block = num(try(GetBlockChance))
     s.blockValue = num(try(GetShieldBlock))
-    local defBase, defMod = try(UnitDefense, "player")
+    -- Forever has UnitDefenseSkill (UnitDefense was removed); keep the old name as a fallback.
+    local defBase, defMod = try(UnitDefenseSkill, "player")
+    if not num(defBase) then defBase, defMod = try(UnitDefense, "player") end
     if num(defBase) then s.defense = defBase + (num(defMod) or 0) end
     local mhSpeed, ohSpeed = try(UnitAttackSpeed, "player")
     if num(mhSpeed) and mhSpeed > 0 then

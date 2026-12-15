@@ -626,7 +626,7 @@ def test_physical_and_pet_stats():
         function GetParryChance() return 5.2 end
         function GetBlockChance() return 6.0 end
         function GetShieldBlock() return 48 end
-        function UnitDefense() return 300, 15 end
+        function UnitDefenseSkill() return 300, 15 end
         function UnitAttackSpeed(unit)
           if unit == "pet" then return 2.0 end
           return 2.6, 1.8
