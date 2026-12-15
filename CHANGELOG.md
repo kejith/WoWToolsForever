@@ -4,6 +4,11 @@ All notable changes to WoW Tools Forever will be documented in this file.
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-12-15
+
+- Export the defense skill through `UnitDefenseSkill`, so the desktop app can rate tanks with the real defense value.
+- Refresh stats, buffs, pet and weapon enchants every 20 seconds while out of combat, so a `/reload` saves what is active now instead of what was active at the last full snapshot.
+
 ## [2.6.0] - 2026-12-12
 
 - Add multi-source live auction house price fallback in Price History (TradeSkillMaster, RECrystallize, Oribos Exchange, The Undermine Journal, Aux, AuctionDB, Auctioneer, AuctionLite, `GetAuctionBuyout`) when Auctionator has no scan history.

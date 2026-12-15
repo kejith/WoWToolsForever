@@ -1019,6 +1019,29 @@ local function runPending()
     snapshot()
 end
 
+-- Buffs and stats change far more often than anything else and the file is only written on /reload or logout:
+-- a light refresh re-reads just the character section (stats, buffs, pet, weapon enchants) every LIGHT_SECONDS
+-- instead of a full snapshot per aura change.
+local LIGHT_SECONDS = 20
+local lightPending = false
+
+local function runLight()
+    lightPending = false
+    if inCombat() or not WoWToolsForever_Char then return end
+    local db = WoWToolsForever_Char
+    local ok, result = pcall(collectCharacter)
+    if ok and result ~= nil then
+        db.character, db.errors.character = result, nil
+        db.updated = time()
+    end
+end
+
+local function requestLight()
+    if lightPending then return end
+    lightPending = true
+    C_Timer.After(LIGHT_SECONDS, runLight)
+end
+
 local function requestSnapshot()
     dirty = true
     if not pending then
@@ -1240,7 +1263,8 @@ end
 for _, event in ipairs({ "ADDON_LOADED", "PLAYER_REGEN_ENABLED", "AUCTION_HOUSE_CLOSED",
                          "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED",
                          "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "MERCHANT_SHOW", "MERCHANT_UPDATE",
-                         "QUEST_TURNED_IN", "CURRENCY_DISPLAY_UPDATE" }) do
+                         "QUEST_TURNED_IN", "CURRENCY_DISPLAY_UPDATE", "UNIT_AURA", "UNIT_STATS",
+                         "COMBAT_RATING_UPDATE" }) do
     register(event)
 end
 
@@ -1273,8 +1297,12 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         return
     -- No snapshot on PLAYER_LOGOUT: by then the client has torn down money, XP, stats, inventory
     -- and talents (they read as 0/empty), so it would overwrite the last good snapshot.
+    elseif event == "UNIT_AURA" or event == "UNIT_STATS" then
+        if arg1 == "player" then requestLight() end
+    elseif event == "COMBAT_RATING_UPDATE" then
+        requestLight()
     elseif event == "PLAYER_REGEN_ENABLED" then
-        if dirty then requestSnapshot() end
+        if dirty then requestSnapshot() else requestLight() end
     elseif event == "AUCTION_HOUSE_CLOSED" then
         -- Auctionator has just stored the scan; read the items it found that are not in the export yet.
         if WoWToolsForever_Account.autoItems then
