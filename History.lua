@@ -6,9 +6,10 @@
 local _, ns = ...
 local L = ns.L
 local U = ns.util -- helpers of Lists.lua
+local C = ns.categories -- the auction house category tree (Categories.lua)
 
 local ROW_HEIGHT = 22
-local MAX_RESULTS = 200
+local MAX_RESULTS = 500
 local INDEX_BATCH = 500             -- item names read per frame while the index is built
 -- Names the client does not have are asked from the server a few at a time, as the item export does: a
 -- flood of requests is not answered in full. An item that stays without a name is asked again a few times.
@@ -19,8 +20,9 @@ local NAME_TRIES = 3
 local RECENT = 12                   -- items remembered as "recently viewed"
 -- Two-column dark card layout: search input + result list with thin scrollbar on the left, item header
 -- card, price chart card and statistics strip on the right.
-local SEARCH_H, STATUS = 26, 20
-local LIST_TOP = SEARCH_H + 6
+local SEARCH_H, STATUS, CATEGORY_H = 26, 20, 20
+local SORT_W = 78                -- the sort order button beside the category button
+local LIST_TOP = SEARCH_H + 4 + CATEGORY_H + 4
 local GAP, GAP_V = 10, 8
 local HEADER, FOOT = 50, 44
 local AXIS = 68                     -- room for the price labels inside the chart card
@@ -34,6 +36,7 @@ local DAY = 86400
 
 local panel
 local results, offset, selected = {}, 0, nil
+local category -- the auction house category the search is limited to (a node of ns.categories), or nil
 local index = { names = {}, lower = {}, ids = {}, lastDay = nil, built = false, building = false, stale = false,
                 waiting = {}, tries = {}, asked = {}, loading = false, unnamed = 0 }
 local refreshQueued = false
@@ -221,6 +224,28 @@ local function history(id)
     return out, last
 end
 
+-- The last scanned price of an item (the minimum buyout Auctionator saw last, else the lowest of the newest
+-- scan day), remembered until the next search.
+local priceCache = {}
+local function lastPrice(id)
+    local price = priceCache[id]
+    if price == nil then
+        local days, last = history(id)
+        price = (last and last > 0 and last) or (days[#days] and days[#days].low) or false
+        priceCache[id] = price
+    end
+    return price or nil
+end
+
+local SORT_MODES = { "name", "low", "high" } -- by name (best match first), cheapest first, dearest first
+local function sortMode()
+    local mode = U.settings().historySort
+    for _, known in ipairs(SORT_MODES) do
+        if mode == known then return mode end
+    end
+    return SORT_MODES[1]
+end
+
 local function setName(id, name)
     index.names[id], index.lower[id] = name, lower(name)
 end
@@ -364,7 +389,8 @@ local function itemQuality(id)
     return quality
 end
 
--- What the search box asks for: an item ID, an item link, or words that must all be in the name.
+-- What the search box asks for: an item ID, an item link, or words that must all be in the name, within the
+-- category if one is chosen. A category alone lists its items by name.
 local function find(text)
     text = strtrim(text or "")
     local id = tonumber(text:match("item:(%d+)") or text:match("^#?(%d+)$") or "")
@@ -375,13 +401,16 @@ local function find(text)
         return found, #found, true
     end
     local query = lower(text)
-    if #query < 2 then return nil end
+    if #query < 2 then
+        if not category then return nil end
+        query = ""
+    end
     local words = {}
     for word in query:gmatch("%S+") do words[#words + 1] = word end
     local hits = {}
     for _, item in ipairs(index.ids) do
         local name = index.lower[item]
-        if name then
+        if name and (not category or C.matches(category, item)) then
             local all = true
             for _, word in ipairs(words) do
                 if not name:find(word, 1, true) then all = false break end
@@ -392,10 +421,23 @@ local function find(text)
             end
         end
     end
+    local byName = query == ""
+    local mode = sortMode()
+    if mode ~= "name" then
+        for _, hit in ipairs(hits) do hit.price = lastPrice(hit.id) end
+    end
     table.sort(hits, function(a, b)
-        if a.rank ~= b.rank then return a.rank < b.rank end
-        if #a.name ~= #b.name then return #a.name < #b.name end
-        return a.name < b.name
+        if mode ~= "name" and a.price ~= b.price then
+            -- Items without a price come last either way.
+            if not a.price then return false end
+            if not b.price then return true end
+            if mode == "low" then return a.price < b.price end
+            return a.price > b.price
+        end
+        if mode == "name" and not byName and a.rank ~= b.rank then return a.rank < b.rank end
+        if mode == "name" and not byName and #a.name ~= #b.name then return #a.name < #b.name end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
     end)
     local out = {}
     for i = 1, math.min(#hits, MAX_RESULTS) do out[i] = hits[i].id end
@@ -701,6 +743,8 @@ local function refreshResults()
         if id then
             U.setIcon(line.icon, U.num(U.try(C_Item and C_Item.GetItemIconByID, id)), itemQuality(id))
             line.name:SetText(colored(id))
+            local price = lastPrice(id)
+            line.price:SetText(price and shortCoins(price) or "")
             line.stripe:SetShown((offset + i) % 2 == 0)
             markSelected(line)
             line:Show()
@@ -737,6 +781,7 @@ local function search()
     if not panel then return end
     syncSearchBox()
     ensureIndex()
+    priceCache = {}
     local text = panel.box:GetText() or ""
     local found, total, byId = find(text)
     local note = byId and "" or nameNote()
@@ -760,6 +805,18 @@ local function search()
         panel.status:SetText(#results > 0 and L.historyRecent or L.historyTyping)
     end
     refreshResults()
+end
+
+local function updateCategoryButton()
+    if panel and panel.categoryBtn then panel.categoryBtn:SetText(category and C.path(category) or L.categoryAll) end
+end
+
+-- Limits the search to an auction house category (a node of ns.categories), or lifts the limit with nil.
+local function setCategory(node)
+    if category == node then return end
+    category = node
+    updateCategoryButton()
+    search()
 end
 
 local function rowEnter(line)
@@ -789,8 +846,11 @@ local function buildResultRow(index_)
     line.icon = U.itemIcon(line, ROW_HEIGHT - 6)
     line.icon:SetPoint("LEFT", line, "LEFT", 6, 0)
     line.name = line:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    line.price = line:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    line.price:SetPoint("RIGHT", line, "RIGHT", -6, 0)
+    line.price:SetJustifyH("RIGHT")
     line.name:SetPoint("LEFT", line.icon, "RIGHT", 7, 0)
-    line.name:SetPoint("RIGHT", line, "RIGHT", -6, 0)
+    line.name:SetPoint("RIGHT", line.price, "LEFT", -6, 0)
     line.name:SetJustifyH("LEFT")
     line.name:SetWordWrap(false)
     line:SetScript("OnEnter", rowEnter)
@@ -814,6 +874,9 @@ layout = function(width, height)
     resultRows = math.max(1, math.floor((listH - 6) / ROW_HEIGHT))
 
     panel.searchWrap:SetSize(listWidth, SEARCH_H)
+    panel.categoryBtn:SetWidth(listWidth - SORT_W - 4)
+    panel.sortBtn:ClearAllPoints()
+    panel.sortBtn:SetPoint("TOPLEFT", panel, "TOPLEFT", listWidth - SORT_W, -(SEARCH_H + 4))
     panel.list:SetSize(listWidth, listH)
     for i = #panel.rows + 1, resultRows do panel.rows[i] = buildResultRow(i) end
     for _, line in ipairs(panel.rows) do line:SetWidth(listWidth - 14) end
@@ -927,6 +990,85 @@ local function buildSearchBox()
     panel.box = box
 end
 
+-- Entries of one menu level; a category with subcategories opens a submenu whose first entry picks the
+-- whole category (an entry with a submenu may not be clickable itself).
+local function fillCategoryMenu(menu, nodes)
+    for _, node in ipairs(nodes) do
+        local entry = menu:CreateButton(node.name, function() setCategory(node) end)
+        if #node.children > 0 then
+            entry:CreateButton(L.categoryAllOf:format(node.name), function() setCategory(node) end)
+            fillCategoryMenu(entry, node.children)
+        end
+    end
+end
+
+local function sortLabel()
+    return ({ name = L.sortName, low = L.sortPriceLow, high = L.sortPriceHigh })[sortMode()]
+end
+
+local function openCategoryMenu(owner)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+    pcall(MenuUtil.CreateContextMenu, owner, function(_, root)
+        root:CreateButton(L.categoryAll, function() setCategory(nil) end)
+        fillCategoryMenu(root, C.tree())
+    end)
+end
+
+-- The category picker under the search box: shows the chosen category, opens the auction house's category
+-- list as a menu; a right-click goes back to all categories.
+local function buildCategoryButton()
+    local T = U.THEME
+    local button = U.flatButton(panel, "ghost", { font = "GameFontHighlightSmall" })
+    button:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -(SEARCH_H + 4))
+    button:SetSize(listWidth - SORT_W - 4, CATEGORY_H)
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    button.label:ClearAllPoints()
+    button.label:SetPoint("LEFT", button, "LEFT", 8, 0)
+    button.label:SetPoint("RIGHT", button, "RIGHT", -18, 0)
+    button.label:SetJustifyH("LEFT")
+    local arrow = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    arrow:SetPoint("RIGHT", button, "RIGHT", -7, 0)
+    arrow:SetText("v")
+    arrow:SetTextColor(T.muted[1], T.muted[2], T.muted[3])
+    button:SetScript("OnClick", function(self, mouse)
+        if mouse == "RightButton" then setCategory(nil) else openCategoryMenu(self) end
+    end)
+    button.onEnterExtra = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L.categoryTitle)
+        GameTooltip:AddLine(L.categoryHint, 1, 1, 1, true)
+        GameTooltip:Show()
+    end
+    button.onLeaveExtra = function(self)
+        if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end
+    panel.categoryBtn = button
+    updateCategoryButton()
+
+    -- The sort order next to it: a click goes on to the next one.
+    local sort = U.flatButton(panel, "ghost", { font = "GameFontHighlightSmall" })
+    sort:SetSize(SORT_W, CATEGORY_H)
+    sort:SetText(sortLabel())
+    sort:SetScript("OnClick", function(self)
+        local current = sortMode()
+        for i, mode in ipairs(SORT_MODES) do
+            if mode == current then U.settings().historySort = SORT_MODES[i % #SORT_MODES + 1] break end
+        end
+        self:SetText(sortLabel())
+        search()
+    end)
+    sort.onEnterExtra = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L.sortTitle)
+        GameTooltip:AddLine(L.sortHint, 1, 1, 1, true)
+        GameTooltip:Show()
+    end
+    sort.onLeaveExtra = function(self)
+        if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end
+    panel.sortBtn = sort
+end
+
 local function build(parent, content)
     local T = U.THEME
     panel = CreateFrame("Frame", nil, parent)
@@ -940,6 +1082,7 @@ local function build(parent, content)
     panel:Hide()
 
     buildSearchBox()
+    buildCategoryButton()
 
     -- Left column: dark result list card with a slim scrollbar.
     panel.list = CreateFrame("Frame", nil, panel)
@@ -1089,6 +1232,8 @@ ns.history = {
     build = build,
     layout = function(width, height) layout(width, height) end,
     search = search,
+    setCategory = setCategory,
+    category = function() return category end,
     show = function()
         panel:Show()
         search()
@@ -1097,6 +1242,8 @@ ns.history = {
     hide = function() if panel then panel:Hide() end end,
     -- Opens an item (by ID) or puts a text into the search box.
     open = function(what)
+        -- An old category would hide what was asked for.
+        setCategory(nil)
         if type(what) == "number" then
             -- An old search could pick another item by itself; the list shows the recently viewed.
             panel.box:SetText("")
@@ -1128,6 +1275,7 @@ ns.history = {
             end
         end
         if bestId then
+            setCategory(nil)
             panel.box:SetText("")
             showItem(bestId)
             search()
@@ -1142,6 +1290,7 @@ local function linkInserted(text)
     if not (panel and panel:IsShown() and panel.box:HasFocus() and U.str(text)) then return end
     local id = tonumber(text:match("item:(%d+)"))
     if not id then return end
+    setCategory(nil)
     panel.box:SetText(nameOf(id))
     panel.box:ClearFocus()
     showItem(id)

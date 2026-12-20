@@ -314,9 +314,9 @@ function GetSpellBaseCooldown(id) return id == 1454 and 1500 or 0, 1500 end
 -- Items: loaded = false means the client has not received the item from the server yet.
 items = {
   [1001] = { name = "Hat of Testing", equipLoc = "INVTYPE_HEAD", classID = 4, loaded = true },
-  [1002] = { name = "Staff of Waiting", equipLoc = "INVTYPE_2HWEAPON", classID = 2, loaded = false },
-  [1003] = { name = "Old Boots", equipLoc = "INVTYPE_FEET", classID = 4, loaded = true },
-  [2447] = { name = "Peacebloom", equipLoc = "", classID = 7, loaded = true },
+  [1002] = { name = "Staff of Waiting", equipLoc = "INVTYPE_2HWEAPON", classID = 2, sub = 10, loaded = false },
+  [1003] = { name = "Old Boots", equipLoc = "INVTYPE_FEET", classID = 4, sub = 2, loaded = true },
+  [2447] = { name = "Peacebloom", equipLoc = "", classID = 7, sub = 9, loaded = true },
   [118] = { name = "Minor Healing Potion", equipLoc = "", classID = 0, loaded = true },
   [284583] = { name = "Coin Pouch", equipLoc = "", classID = 15, loaded = true },
   [3000] = { name = "Late Leaf", equipLoc = "", classID = 7, loaded = false, noName = true },
@@ -332,7 +332,7 @@ C_Item = {
   end,
   GetItemInfoInstant = function(id)
     local it = items[id]
-    if it then return id, "Armor", "Cloth", it.equipLoc, 134400, it.classID, 1 end
+    if it then return id, "Armor", "Cloth", it.equipLoc, 134400, it.classID, it.sub or 1 end
   end,
   GetItemStats = function() return { ITEM_MOD_INTELLECT_SHORT = 10, nested = {} } end,
   GetItemNameByID = function(id) return items[id] and not items[id].noName and items[id].name or nil end,
@@ -371,7 +371,47 @@ function GetInventoryItemID(_, slot) if slot == 1 then return 1001 end end
 function GetInventoryItemDurability(slot) return 30, 40 end
 
 Enum = { BagIndex = { Backpack = 0, Bag_1 = 1, Bank = -1, BankBag_1 = 5, AccountBankTab_1 = 13 },
-         TooltipDataType = { Item = 0 } }
+         TooltipDataType = { Item = 0 },
+         ItemClass = { Consumable = 0, Container = 1, Weapon = 2, Armor = 4, Projectile = 6, Tradegoods = 7, Recipe = 9,
+                       Quiver = 11, Questitem = 12, Miscellaneous = 15 },
+         ItemWeaponSubclass = { Axe1H = 0, Axe2H = 1, Staff = 10, Generic = 14, Dagger = 15, Fishingpole = 20 },
+         ItemArmorSubclass = { Generic = 0, Cloth = 1, Leather = 2, Mail = 3, Plate = 4, Shield = 6 },
+         ItemContainerSubclass = { Bag = 0, Soul = 1, Herb = 2 } }
+-- The names the client gives to item classes, subclasses and slots, and the auction house's category names.
+local classNames = { [0] = "Consumable", [1] = "Container", [2] = "Weapon", [4] = "Armor", [7] = "Trade Goods", [9] = "Recipe",
+                     [12] = "Quest", [15] = "Miscellaneous" }
+local subClassNames = { [2] = { [1] = "Axes", [10] = "Staves", [14] = "Miscellaneous", [15] = "Daggers", [20] = "Fishing Poles" },
+                        [4] = { [0] = "Miscellaneous", [1] = "Cloth", [2] = "Leather", [3] = "Mail", [4] = "Plate", [6] = "Shields" },
+                        [7] = { [7] = "Metal & Stone", [9] = "Herb" } }
+local slotNames = { [1] = "Head", [3] = "Shoulder", [5] = "Chest", [6] = "Waist", [7] = "Legs", [8] = "Feet", [9] = "Wrist", [10] = "Hands" }
+C_Item.GetItemClassInfo = function(class) return classNames[class] end
+C_Item.GetItemSubClassInfo = function(class, sub) return subClassNames[class] and subClassNames[class][sub] end
+C_Item.GetItemInventorySlotInfo = function(slot) return slotNames[slot] end
+AUCTION_CATEGORY_WEAPONS, AUCTION_CATEGORY_ARMOR, AUCTION_CATEGORY_TRADE_GOODS = "Weapons", "Armor", "Trade Goods"
+AUCTION_CATEGORY_MISCELLANEOUS, AUCTION_CATEGORY_QUEST_ITEMS = "Miscellaneous", "Quest Items"
+AUCTION_SUBCATEGORY_ONE_HANDED, AUCTION_SUBCATEGORY_TWO_HANDED, AUCTION_SUBCATEGORY_CLOAK = "One-Handed", "Two-Handed", "Cloak"
+-- The menu the category button opens: entries[i] = { text, fn, entries }.
+local function description()
+  local d = { entries = {} }
+  function d:CreateButton(text, fn)
+    local e = description()
+    e.text, e.fn = text, fn
+    self.entries[#self.entries + 1] = e
+    return e
+  end
+  return d
+end
+MenuUtil = { CreateContextMenu = function(owner, generator) lastMenu = description(); generator(owner, lastMenu) end }
+function pickMenu(...)
+  local node = lastMenu
+  for _, text in ipairs({ ... }) do
+    local found
+    for _, e in ipairs(node.entries) do if e.text == text then found = e end end
+    assert(found, "no menu entry " .. text)
+    node = found
+  end
+  node.fn()
+end
 containers = {
   [0] = { name = "Backpack", size = 16, slots = { [1] = { 2447, 20 }, [2] = { 284583, 1 }, [4] = { 1003, 1 } } },
   [-1] = { name = "Bank", size = 24, slots = { [2] = { 1001, 1 } } },
@@ -1043,7 +1083,7 @@ def test_lists_window_resize():
     # Panel area: 960 - 20 = 940 wide, 702 - 142 = 560 high.
     slash(lua, "price Peacebloom")
     h = history_panel(lua)
-    assert h.list.width == 286 and h.rows[1].width == 286 - 14 and len(lua_to_py_list(h.rows)) == 22
+    assert h.list.width == 286 and h.rows[1].width == 286 - 14 and len(lua_to_py_list(h.rows)) == 21
     assert h.frame.width == 940 - 296 and h.frame.height == 560 - 110
     assert h.plot.width == (940 - 296) - 68 - 16 and h.plot.height == (560 - 110) - 38
     assert h.plot.lines.used == 2 and h.plot.textures["items"][1].width == h.plot.width
@@ -1422,6 +1462,105 @@ def test_price_history():
     assert printed(lua)[-1].endswith("is on (/wtf ah on|off)")
     assert char(lua)["errors"] == {}
     print("ok test_price_history")
+
+
+def test_price_history_categories():
+    lua = new_runtime()
+    ns = load_addon(lua, data=app_data())
+    slash(lua, "price")
+    h = history_panel(lua)
+    assert h.categoryBtn.shown and h.categoryBtn.text == "All categories"
+
+    # The menu is the auction house's category list, three levels deep, in the client's words.
+    click(h.categoryBtn)
+    top = [e.text for e in lua_to_py_list(lua.globals().lastMenu.entries)]
+    assert top[:3] == ["All categories", "Weapons", "Armor"] and "Trade Goods" in top and "Quest Items" in top, top
+    assert "Container" not in top and "Recipe" not in top, "categories the client has no subclasses for are left out"
+    armor = lua.globals().lastMenu.entries[3]
+    assert [e.text for e in lua_to_py_list(armor.entries)] == ["All Armor", "Plate", "Mail", "Leather", "Cloth", "Miscellaneous"]
+    assert [e.text for e in lua_to_py_list(armor.entries[6].entries)] == ["All Miscellaneous", "Cloak", "Shields"]
+    lua.execute('pickMenu("Armor", "Cloth", "Head")')
+    assert h.categoryBtn.text == "Armor > Cloth > Head" and results(lua) == ["|cff1eff00Hat of Testing|r"], results(lua)
+
+    # A category alone lists its items by name; a parent category holds the items of its children.
+    lua.execute('pickMenu("Armor", "All Armor")')
+    assert h.categoryBtn.text == "Armor" and results(lua) == ["|cff1eff00Hat of Testing|r", "|cff1eff00Old Boots|r"], results(lua)
+    assert h.status.text.startswith("2 items"), h.status.text
+    lua.execute('pickMenu("Armor", "Leather", "Feet")')
+    assert results(lua) == ["|cff1eff00Old Boots|r"]
+    lua.execute('pickMenu("Armor", "Leather", "Head")')
+    assert results(lua) == [] and h.status.text.startswith("0 items"), h.status.text
+    lua.execute('pickMenu("Weapons", "Two-Handed", "Staves")')
+    assert results(lua) == ["|cff1eff00Staff of Waiting|r"]
+    lua.execute('pickMenu("Trade Goods", "Herb")')
+    assert results(lua) == ["|cff1eff00Peacebloom|r"], "3000 has no name yet"
+
+    # With a name, both must fit. One letter is no name: the category lists everything.
+    lua.execute('pickMenu("Armor", "All Armor")')
+    type_in(lua, "boots")
+    assert results(lua) == ["|cff1eff00Old Boots|r"]
+    type_in(lua, "peace")
+    assert results(lua) == []
+    type_in(lua, "h")
+    assert len(results(lua)) == 2
+    # An item ID or link does not care for the category.
+    type_in(lua, "2447")
+    assert results(lua) == ["|cff1eff00Peacebloom|r"]
+    type_in(lua, "")
+
+    # Back to all categories: the menu entry and the right-click.
+    assert h.categoryBtn.text == "Armor"
+    lua.execute('pickMenu("All categories")')
+    assert h.categoryBtn.text == "All categories" and ns.history.category() is None
+    lua.execute('pickMenu("Armor")')
+    h.categoryBtn.scripts.OnClick(h.categoryBtn, "RightButton")
+    assert h.categoryBtn.text == "All categories" and ns.history.category() is None
+
+    # Opening an item or a search from elsewhere drops the category.
+    lua.execute('pickMenu("Weapons")')
+    slash(lua, "price Peacebloom")
+    assert h.categoryBtn.text == "All categories" and results(lua) == ["|cff1eff00Peacebloom|r"]
+    lua.execute('pickMenu("Armor")')
+    slash(lua, "price 1001")
+    assert h.categoryBtn.text == "All categories" and h.title.text.endswith("Hat of Testing|r")
+    assert char(lua)["errors"] == {}
+
+    # Every row shows the last scanned price; the sort button goes by name, cheapest first, dearest first.
+    lua = new_runtime()
+    lua.execute("""items[6100] = { name = "Zed Robe", equipLoc = "INVTYPE_CHEST", classID = 4, loaded = true }
+                   Auctionator.Database.db["1003"].m = 900
+                   Auctionator.Database.db["6100"] = { h = { ["100"] = 0 } }""")
+    ns = load_addon(lua, data=app_data())
+    slash(lua, "price")
+    h = history_panel(lua)
+    click(h.categoryBtn)
+    lua.execute('pickMenu("Armor", "All Armor")')
+    rows = lambda: [(line.name.text[10:-2], line.price.text) for line in lua_to_py_list(h.rows) if line.shown]
+    five, nine = "5|cffeda55fc|r", "9|cffc7c7cfs|r"
+    assert h.sortBtn.text == "Name" and rows() == [("Hat of Testing", five), ("Old Boots", nine), ("Zed Robe", "")], rows()
+    click(h.sortBtn)
+    assert h.sortBtn.text == "Price: low" and account(lua)["ui"]["historySort"] == "low"
+    assert [name for name, _ in rows()] == ["Hat of Testing", "Old Boots", "Zed Robe"], rows()
+    click(h.sortBtn)
+    assert h.sortBtn.text == "Price: high"
+    assert [name for name, _ in rows()] == ["Old Boots", "Hat of Testing", "Zed Robe"], "no price: last either way"
+    # The order holds for a typed name and survives a /reload; a third click is back to the name.
+    type_in(lua, "t o")
+    assert [name for name, _ in rows()] == ["Old Boots", "Hat of Testing"], rows()
+    load_addon(lua, data=app_data())
+    slash(lua, "price")
+    assert history_panel(lua).sortBtn.text == "Price: high"
+    click(history_panel(lua).sortBtn)
+    assert history_panel(lua).sortBtn.text == "Name"
+    assert char(lua)["errors"] == {}
+
+    lua = new_runtime("deDE")
+    load_addon(lua, data=app_data())
+    slash(lua, "price")
+    assert history_panel(lua).categoryBtn.text == "Alle Kategorien" and history_panel(lua).sortBtn.text == "Name"
+    click(history_panel(lua).categoryBtn)
+    lua.execute('pickMenu("Armor", "Alle: Armor")')
+    print("ok test_price_history_categories")
 
 
 def test_price_history_without_auctionator_or_lists():
@@ -1869,6 +2008,7 @@ if __name__ == "__main__":
     test_tooltip_lines_and_vendor_hints()
     test_lists_without_or_with_bad_data()
     test_price_history()
+    test_price_history_categories()
     test_price_history_without_auctionator_or_lists()
     test_price_history_sync()
     test_lists_in_german()

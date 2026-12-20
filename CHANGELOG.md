@@ -4,6 +4,11 @@ All notable changes to WoW Tools Forever will be documented in this file.
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-20
+
+- Add a category picker to the Price History search: browse items by the auction house's categories (Weapons, Armor by material and slot, Consumables, Trade Goods, ...) alone or combined with a name. The result list holds up to 500 items now, and one row less fits under the picker.
+- Show the last scanned price in every Price History result and add a sort button: by name, cheapest first or most expensive first (items without a price come last; the choice is kept).
+
 ## [2.6.1] - 2026-12-15
 
 - Export the defense skill through `UnitDefenseSkill`, so the desktop app can rate tanks with the real defense value.
