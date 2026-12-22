@@ -4,6 +4,21 @@ All notable changes to WoW Tools Forever will be documented in this file.
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-22
+
+- Redesign the window with three tabs instead of one per list: **Shopping** (AH upgrades and consumables, what is on the shopping list first), **Crafting** (writs, trade crates, professions) and **Prices** (the price history). The tab, position and size saved by an older version carry over; the window is at least 740 wide now.
+- Add column headers, a search button and a price history button (icons with a tooltip) on every row, the number of items in the footer, and "Search all in AH". Search buttons are off while the auction house is closed and say why.
+- Show the age of the data in the title bar, next to a "Sync (reloads UI)" button and a gear for the settings. No control reloads the UI without saying so any more: Shift+Right-click on the minimap icon is gone, and a right-click on it (or on the Addon Compartment entry) opens the settings.
+- `/wtf` opens or closes the window, `/wtf help` lists the commands, `/wtf settings` opens the settings.
+- "Shopping only" is remembered per tab. Editing a shopping list keeps the scroll position.
+- Say so in the chat when a search has more than 60 items and only the first 60 are searched.
+- Items on a shopping list no longer have a `*` in front of the name: the gold bar on the left and the check box already say it.
+- The Prices tab has no strip below its tabs any more, so the chart is larger. What its lines and bars mean is behind a "?" next to the statistics. The tab opens with the item viewed last, and shows no empty boxes when there is none. The sort button is off for recently viewed items, which stay in the order they were viewed.
+- Fix cut-off labels on the search buttons in German.
+- Fix the settings checkbox "Open with the auction house", which had no effect.
+- Fix the notice about unsynced list changes: it shows after an edit or a reset until the next `/reload`, instead of for as long as a list is customized.
+- Fix the LibDataBroker launcher, which was never registered.
+
 ## [2.7.0] - 2026-12-20
 
 - Add a category picker to the Price History search: browse items by the auction house's categories (Weapons, Armor by material and slot, Consumables, Trade Goods, ...) alone or combined with a name. The result list holds up to 500 items now, and one row less fits under the picker.

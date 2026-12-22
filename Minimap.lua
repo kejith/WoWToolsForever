@@ -1,5 +1,5 @@
 -- WoW Tools Forever minimap button: draggable ring button around the minimap with quick access
--- to the lists window, price history and character sync. Position and visibility live in
+-- to the lists window and the settings. Position and visibility live in
 -- WoWToolsForever_Account.ui (minimap, minimapAngle).
 
 local _, ns = ...
@@ -75,6 +75,33 @@ local function angleFromCursor()
     return math.deg(atan2(cy / scale - my, cx / scale - mx))
 end
 
+-- The click on every launcher (minimap button, Addon Compartment, LibDataBroker): the window, or its settings.
+local function launcherClick(mouseButton)
+    local run = ns.commands and (mouseButton == "RightButton" and ns.commands.settings or ns.commands.show)
+    if run then run() end
+end
+
+local function launcherTooltip(tooltip)
+    local title = L.windowTitle
+    if ns.version and ns.version ~= "?" then title = title .. " " .. ns.version end
+    tooltip:AddLine(title, 1, 0.82, 0)
+    tooltip:AddLine(L.minimapLeft, 1, 1, 1)
+    tooltip:AddLine(L.minimapRight, 1, 1, 1)
+end
+
+-- LibStub is a table with a __call metamethod in the client (a plain function in some embeds), so it is never
+-- tested with type(...) == "function".
+local function dataBroker()
+    if not LibStub then return nil end
+    local ok, ldb
+    if type(LibStub) == "table" and type(LibStub.GetLibrary) == "function" then
+        ok, ldb = pcall(LibStub.GetLibrary, LibStub, "LibDataBroker-1.1", true)
+    else
+        ok, ldb = pcall(LibStub, "LibDataBroker-1.1", true)
+    end
+    if ok and type(ldb) == "table" and type(ldb.NewDataObject) == "function" then return ldb end
+end
+
 local function buildButton()
     if button or not Minimap then return end
     button = CreateFrame("Button", "WoWToolsForeverMinimapButton", Minimap)
@@ -145,27 +172,12 @@ local function buildButton()
         end
     end)
 
-    button:SetScript("OnClick", function(_, mouseButton)
-        if mouseButton == "RightButton" then
-            if type(IsShiftKeyDown) == "function" and IsShiftKeyDown() then
-                if ns.sync then ns.sync() end
-            elseif ns.commands and ns.commands.price then
-                ns.commands.price("")
-            end
-        elseif ns.commands and ns.commands.show then
-            ns.commands.show()
-        end
-    end)
+    button:SetScript("OnClick", function(_, mouseButton) launcherClick(mouseButton) end)
 
     button:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        local title = L.windowTitle
-        if ns.version and ns.version ~= "?" then title = title .. " " .. ns.version end
-        GameTooltip:SetText(title, 1, 0.82, 0)
-        GameTooltip:AddLine(L.minimapLeft, 1, 1, 1)
-        GameTooltip:AddLine(L.minimapRight, 1, 1, 1)
-        GameTooltip:AddLine(L.minimapShiftRight, 1, 1, 1)
+        launcherTooltip(GameTooltip)
         GameTooltip:AddLine(L.minimapDrag, 0.65, 0.65, 0.65)
         GameTooltip:Show()
     end)
@@ -177,26 +189,21 @@ local function buildButton()
     positionButton(ui.minimapAngle)
     button:SetShown(ui.minimap ~= false)
 
-    if type(LibStub) == "function" then
-        local ok, ldb = pcall(LibStub, "LibDataBroker-1.1", true)
-        if ok and type(ldb) == "table" and type(ldb.NewDataObject) == "function" then
-            ldb:NewDataObject("WoWToolsForever", {
-                type = "launcher",
-                label = L.windowTitle,
-                icon = ICON,
-                OnClick = function(_, mouseButton)
-                    if mouseButton == "RightButton" then
-                        if ns.commands and ns.commands.price then ns.commands.price("") end
-                    elseif ns.commands and ns.commands.show then
-                        ns.commands.show()
-                    end
-                end,
-            })
-        end
+    local ldb = dataBroker()
+    if ldb then
+        ldb:NewDataObject("WoWToolsForever", {
+            type = "launcher",
+            label = L.windowTitle,
+            icon = ICON_TEX,
+            OnClick = function(_, mouseButton) launcherClick(mouseButton) end,
+            OnTooltipShow = function(tooltip) if tooltip then launcherTooltip(tooltip) end end,
+        })
     end
 end
 
 ns.minimap = {
+    click = launcherClick,
+    tooltip = launcherTooltip,
     setShown = function(on)
         if not button then buildButton() end
         if button then button:SetShown(on and true or false) end

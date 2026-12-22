@@ -47,6 +47,7 @@ local function settings()
     if ui.lists == nil then ui.lists = true end   -- Auctionator shopping lists
     if ui.ah == nil then ui.ah = true end         -- open the window with the auction house
     if ui.minimap == nil then ui.minimap = true end -- show the minimap icon
+    ui.autoOpen = nil -- up to 2.7.0 the settings panel wrote the switch for the auction house here, unread
     return ui
 end
 
@@ -193,6 +194,25 @@ local function copyShopItems(src, allowQty)
     return out
 end
 
+-- The `updated` stamps the app can already know, by list key: what the SavedVariables held when the game loaded
+-- them (they were on disk then), or what came from the app itself. An edit gets a newer stamp and stays
+-- unsynced until the next /reload writes it and this file starts over.
+local knownStamps = {}
+
+local function markShoppingSynced()
+    knownStamps = {}
+    for key, cfg in pairs(shoppingStore(false) or {}) do
+        if type(cfg) == "table" then knownStamps[key] = num(cfg.updated) end
+    end
+end
+
+local function hasUnsyncedShopping()
+    for key, cfg in pairs(shoppingStore(false) or {}) do
+        if type(cfg) == "table" and num(cfg.updated) ~= knownStamps[key] then return true end
+    end
+    return false
+end
+
 -- Merges app-sent shopConfig from AppData.lua into SavedVariables whenever the app's timestamp is newer.
 local function reconcileShoppingConfigs()
     local own = charData()
@@ -213,6 +233,7 @@ local function reconcileShoppingConfigs()
                         nextCfg.items = copyShopItems(appCfg.items, hasQtyList(list))
                     end
                     perChar[list.key] = nextCfg
+                    knownStamps[list.key] = appUpd
                     changed = true
                 end
             end
@@ -311,16 +332,20 @@ local function searchName(row)
     if name and not name:find("[;^]") and not name:find('^".*"$') then return name end
 end
 
+-- The search terms of these rows, at most MAX_SEARCH, and how many there would be without the limit.
 local function searchTerms(rows)
-    local terms, seen = {}, {}
+    local terms, seen, total = {}, {}, 0
     for _, row in ipairs(rows) do
         local name = searchName(row)
-        if name and not seen[name] and #terms < MAX_SEARCH then
+        if name and not seen[name] then
             seen[name] = true
-            terms[#terms + 1] = { searchString = name, isExact = true, quantity = quantity(row) }
+            total = total + 1
+            if total <= MAX_SEARCH then
+                terms[total] = { searchString = name, isExact = true, quantity = quantity(row) }
+            end
         end
     end
-    return terms
+    return terms, total
 end
 
 -- Blizzard's own search bar takes one text.
@@ -341,11 +366,14 @@ local function searchRows(rows)
         say("needAH")
         return false
     end
-    local terms = searchTerms(rows)
+    local terms, total = searchTerms(rows)
     if #terms == 0 then return false end
     local api = auctionator()
     if api and api.MultiSearchAdvanced and AuctionatorTabs_Shopping then
-        if pcall(api.MultiSearchAdvanced, CALLER, terms) then return true end
+        if pcall(api.MultiSearchAdvanced, CALLER, terms) then
+            if total > #terms then say("searchCapped", #terms, total) end
+            return true
+        end
     end
     if #terms == 1 and blizzardSearch(terms[1].searchString) then return true end
     if #terms > 1 then say("needAuctionator") else say("searchFailed") end
@@ -391,7 +419,7 @@ local function syncShoppingLists()
     for _, list in ipairs(listsOf(own)) do
         local rows = shopRowsFor(list)
         local strings = {}
-        for _, term in ipairs(searchTerms(rows)) do
+        for _, term in ipairs((searchTerms(rows))) do
             term.categoryKey = ""
             local text = try(api.ConvertToSearchString, CALLER, term)
             if str(text) then strings[#strings + 1] = text end
@@ -419,5 +447,7 @@ ns._listsData = {
     shoppingStore = shoppingStore, getSavedShop = getSavedShop, nextShopTimestamp = nextShopTimestamp,
     reconcileShoppingConfigs = reconcileShoppingConfigs, effectiveShop = effectiveShop,
     shopRowsFor = shopRowsFor, ensureCustomShop = ensureCustomShop, qtyStep = qtyStep,
+    markShoppingSynced = markShoppingSynced, hasUnsyncedShopping = hasUnsyncedShopping,
+    ahOpen = ahOpen, searchName = searchName,
     searchRows = searchRows, removeShoppingLists = removeShoppingLists, syncShoppingLists = syncShoppingLists,
 }

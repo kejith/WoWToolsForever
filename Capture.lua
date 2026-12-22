@@ -1,5 +1,5 @@
 -- Automated in-game screenshot capture for documentation and release previews (/wtf capture).
--- Cycles through all active list tabs plus the Price History graph, triggers Screenshot() in PNG format,
+-- Cycles through the tabs with lists (Shopping, Crafting) plus the Prices graph, triggers Screenshot() in PNG format,
 -- and records exact normalized frame coordinates + local wall-clock timestamps into
 -- WoWToolsForever_Account.captureManifest so scripts/screenshots.py can crop and collect them.
 local _, ns = ...
@@ -151,7 +151,7 @@ local function showView(view)
     if view.kind == "history" then
         return api.showHistoryTab(view.item)
     end
-    return api.showListByKey(view.key)
+    return api.showTab(view.key)
 end
 
 step = function()
@@ -199,7 +199,7 @@ end
 local function buildViews(arg)
     local api = ns.listsCapture
     if not api then return {} end
-    local available = api.listKeys() or {}
+    local available = api.tabKeys() or {}
     local wantFilter = {}
     local hasFilter = false
     for word in (arg or ""):gmatch("%S+") do
@@ -214,7 +214,7 @@ local function buildViews(arg)
             views[#views + 1] = { kind = "list", key = key, name = "list-" .. name }
         end
     end
-    if ns.history and (not hasFilter or wantFilter["history"] or wantFilter["price"] or wantFilter["price-history"]) then
+    if ns.history and (not hasFilter or wantFilter["prices"] or wantFilter["history"] or wantFilter["price"] or wantFilter["price-history"]) then
         local itemArg = tonumber(arg)
         views[#views + 1] = { kind = "history", name = "price-history", item = itemArg }
     end

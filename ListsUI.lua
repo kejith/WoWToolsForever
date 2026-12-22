@@ -112,6 +112,13 @@ local function frameBox(parent, bg, border, inset)
     return box
 end
 
+-- The width a button needs for its label: 7 px on both sides, and icon plus gap in front of it. Two pixels are
+-- spare because the client rounds glyph widths up and shortens a label that is a hair too long.
+local function fitButton(btn, minWidth, fallback, iconSize)
+    local text = math.ceil(textWidth(btn, btn.label) or fallback or 60)
+    return math.max(minWidth, text + 14 + (iconSize and iconSize + 4 or 0) + 2)
+end
+
 local function divider(parent, pointA, xA, yA, pointB, xB, yB, c)
     local line = solid(parent, "BORDER", c or THEME.line, 1)
     line:SetPoint(pointA, parent, pointA, xA, yA)
@@ -132,6 +139,7 @@ local function flatButton(parent, kind, opts)
     local textHover = THEME.gold
 
     local btn = CreateFrame("Button", nil, parent)
+    try(btn.SetMotionScriptsWhileDisabled, btn, true) -- the tooltip of a disabled button says why it is
     btn.box = frameBox(btn, bg, edge)
     local font = opts.font or (isPrimary and "GameFontNormal" or "GameFontHighlightSmall")
     local label = btn:CreateFontString(nil, "OVERLAY", font)
@@ -294,7 +302,7 @@ ns.util = {
     try = try, num = num, str = str, coins = coins, settings = settings, itemLink = itemLink,
     searchRows = searchRows, QUESTION_MARK = QUESTION_MARK, MAGNIFIER = MAGNIFIER,
     THEME = THEME, hasAtlas = hasAtlas, solid = solid, colorTex = colorTex, frameBox = frameBox,
-    flatButton = flatButton, textWidth = textWidth, rowArt = rowArt, itemIcon = itemIcon, setIcon = setIcon,
+    flatButton = flatButton, fitButton = fitButton, textWidth = textWidth, rowArt = rowArt, itemIcon = itemIcon, setIcon = setIcon,
     modernSlider = modernSlider, updateThumb = updateThumb,
     divider = divider, hideIcon = hideIcon, playTabSound = playTabSound,
 }

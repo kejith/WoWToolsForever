@@ -24,13 +24,13 @@ local SEARCH_H, STATUS, CATEGORY_H = 26, 20, 20
 local SORT_W = 78                -- the sort order button beside the category button
 local LIST_TOP = SEARCH_H + 4 + CATEGORY_H + 4
 local GAP, GAP_V = 10, 8
-local HEADER, FOOT = 50, 44
+local HEADER, FOOT = 50, 28
 local AXIS = 68                     -- room for the price labels inside the chart card
 local PLOT_PAD_TOP, PLOT_PAD_BOTTOM, PLOT_PAD_RIGHT = 14, 24, 16
-local DEFAULT_W, DEFAULT_H = 740, 392 -- the panel at the window's default size
+local DEFAULT_W, DEFAULT_H = 740, 437 -- the panel at the window's default size
 -- These follow the size of the window (layout); the values are those of the default size.
-local resultRows, listWidth = 15, 236
-local plotW, plotH = 410, 244
+local resultRows, listWidth = 16, 236
+local plotW, plotH = 410, 305
 local OFFER_SHARE = 0.22            -- the offer bars use at most this share of the plot height
 local DAY = 86400
 
@@ -682,7 +682,13 @@ end
 local function showItem(id)
     selected = id
     for _, line in ipairs(panel.rows) do markSelected(line) end
+    if panel.hasItem ~= (id ~= nil) then -- without an item the chart card takes the room of the other two
+        panel.hasItem = id ~= nil
+        layout(panel.roomW, panel.roomH)
+    end
+    panel.headerCard:SetShown(id ~= nil)
     if not id then
+        panel.footCard:Hide()
         panel.item:Hide()
         panel.searchBtn:Hide()
         panel.title:SetText("")
@@ -704,6 +710,7 @@ local function showItem(id)
     U.setIcon(panel.item.icon, U.num(U.try(C_Item and C_Item.GetItemIconByID, id)), itemQuality(id))
     panel.title:SetText(colored(id))
     local days, last = draw(id)
+    panel.footCard:SetShown(#days > 0)
     local liveP, liveSrc = livePriceQuote(id)
     if #days == 0 then
         if liveP and liveSrc then
@@ -804,6 +811,7 @@ local function search()
         for _, id in ipairs(recentList()) do results[#results + 1] = id end
         panel.status:SetText(#results > 0 and L.historyRecent or L.historyTyping)
     end
+    panel.sortBtn:SetEnabled(found ~= nil) -- recently viewed items stay in the order they were viewed
     refreshResults()
 end
 
@@ -868,7 +876,10 @@ layout = function(width, height)
     local right = listWidth + GAP -- the left edge of the right column
     local rightW = math.max(240, width - right)
     local listH = math.max(ROW_HEIGHT + 6, height - LIST_TOP - STATUS)
-    local insetH = math.max(80 + PLOT_PAD_TOP + PLOT_PAD_BOTTOM, height - HEADER - GAP_V - FOOT - GAP_V)
+    panel.roomW, panel.roomH = width, height
+    local above, below = HEADER + GAP_V, FOOT + GAP_V
+    if not selected then above, below = 0, 0 end
+    local insetH = math.max(80 + PLOT_PAD_TOP + PLOT_PAD_BOTTOM, height - above - below)
     plotW = math.max(120, math.floor(rightW - AXIS - PLOT_PAD_RIGHT))
     plotH = math.max(80, math.floor(insetH - PLOT_PAD_TOP - PLOT_PAD_BOTTOM))
     resultRows = math.max(1, math.floor((listH - 6) / ROW_HEIGHT))
@@ -889,7 +900,7 @@ layout = function(width, height)
     panel.headerCard:SetSize(rightW, HEADER)
 
     panel.frame:ClearAllPoints()
-    panel.frame:SetPoint("TOPLEFT", panel, "TOPLEFT", right, -(HEADER + GAP_V))
+    panel.frame:SetPoint("TOPLEFT", panel, "TOPLEFT", right, -above)
     panel.frame:SetSize(rightW, insetH)
     local plot = panel.plot
     plot:ClearAllPoints()
@@ -898,7 +909,7 @@ layout = function(width, height)
     plot.empty:SetWidth(rightW - 40)
 
     panel.footCard:ClearAllPoints()
-    panel.footCard:SetPoint("TOPLEFT", panel, "TOPLEFT", right, -(HEADER + GAP_V + insetH + GAP_V))
+    panel.footCard:SetPoint("TOPLEFT", panel, "TOPLEFT", right, -(above + insetH + GAP_V))
     panel.footCard:SetSize(rightW, FOOT)
     refreshResults()
     if selected and panel:IsShown() then draw(selected) end
@@ -1026,10 +1037,11 @@ local function buildCategoryButton()
     button.label:SetPoint("LEFT", button, "LEFT", 8, 0)
     button.label:SetPoint("RIGHT", button, "RIGHT", -18, 0)
     button.label:SetJustifyH("LEFT")
-    local arrow = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    arrow:SetPoint("RIGHT", button, "RIGHT", -7, 0)
-    arrow:SetText("v")
-    arrow:SetTextColor(T.muted[1], T.muted[2], T.muted[3])
+    local arrow = button:CreateTexture(nil, "OVERLAY")
+    arrow:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow") -- points to the right
+    arrow:SetSize(12, 12)
+    arrow:SetPoint("RIGHT", button, "RIGHT", -4, 0)
+    if arrow.SetRotation then arrow:SetRotation(-math.pi / 2) end
     button:SetScript("OnClick", function(self, mouse)
         if mouse == "RightButton" then setCategory(nil) else openCategoryMenu(self) end
     end)
@@ -1060,6 +1072,7 @@ local function buildCategoryButton()
     sort.onEnterExtra = function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(L.sortTitle)
+        if not self:IsEnabled() then GameTooltip:AddLine(L.sortRecentHint, 1, 0.78, 0.25, true) end
         GameTooltip:AddLine(L.sortHint, 1, 1, 1, true)
         GameTooltip:Show()
     end
@@ -1135,7 +1148,7 @@ local function build(parent, content)
 
     local searchBtn = U.flatButton(headerCard, "ghost", { icon = U.MAGNIFIER, iconSize = 11, font = "GameFontHighlightSmall" })
     searchBtn:SetText(L.searchAH)
-    searchBtn:SetSize(math.max(92, (U.textWidth(searchBtn, searchBtn.label) or 72) + 28), 22)
+    searchBtn:SetSize(U.fitButton(searchBtn, 92, 72, 11), 22)
     searchBtn:SetPoint("RIGHT", headerCard, "RIGHT", -10, 0)
     searchBtn:SetScript("OnClick", function()
         if selected then U.searchRows({ { id = selected } }) end
@@ -1201,24 +1214,36 @@ local function build(parent, content)
     plot:SetScript("OnHide", clearPlotHover)
     panel.plot = plot
 
-    -- Right column bottom: statistics and legend card.
+    -- Right column bottom: the statistics, and a "?" that explains the marks of the chart.
     local footCard = CreateFrame("Frame", nil, panel)
     footCard.box = U.frameBox(footCard, T.noteBar, T.borderSubtle)
     panel.footCard = footCard
 
     panel.change = footCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    panel.change:SetPoint("TOPLEFT", footCard, "TOPLEFT", 10, -7)
-    panel.change:SetPoint("TOPRIGHT", footCard, "TOPRIGHT", -10, -7)
+    panel.change:SetPoint("LEFT", footCard, "LEFT", 10, 0)
+    panel.change:SetPoint("RIGHT", footCard, "RIGHT", -28, 0)
     panel.change:SetJustifyH("LEFT")
     panel.change:SetWordWrap(false)
     panel.change:SetTextColor(T.text[1], T.text[2], T.text[3])
-    panel.legend = footCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    panel.legend:SetPoint("TOPLEFT", panel.change, "BOTTOMLEFT", 0, -4)
-    panel.legend:SetPoint("RIGHT", footCard, "RIGHT", -10, 0)
-    panel.legend:SetJustifyH("LEFT")
-    panel.legend:SetWordWrap(false)
-    panel.legend:SetText(L.historyLegend)
-    panel.legend:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
+    local help = CreateFrame("Frame", nil, footCard)
+    help:SetSize(20, 20)
+    help:SetPoint("RIGHT", footCard, "RIGHT", -5, 0)
+    help:EnableMouse(true)
+    help.label = help:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    help.label:SetPoint("CENTER", help, "CENTER", 0, 0)
+    help.label:SetText("?")
+    help:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
+        GameTooltip:SetText(L.priceHistory)
+        for _, text in ipairs({ L.historyLegendLine, L.historyLegendBand, L.historyLegendBars, L.historyNote }) do
+            GameTooltip:AddLine(text, 1, 1, 1, true)
+        end
+        GameTooltip:Show()
+    end)
+    help:SetScript("OnLeave", function(self)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    panel.help = help
 
     layout(DEFAULT_W, DEFAULT_H)
     return panel
@@ -1237,7 +1262,7 @@ ns.history = {
     show = function()
         panel:Show()
         search()
-        if selected then showItem(selected) else showItem(nil) end
+        showItem(selected or recentList()[1]) -- the item viewed last, so the tab does not open empty
     end,
     hide = function() if panel then panel:Hide() end end,
     -- Opens an item (by ID) or puts a text into the search box.

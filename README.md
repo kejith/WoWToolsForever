@@ -20,25 +20,28 @@ Auctionator is optional. The item export needs it, because it reads the items fr
 
 | Command | Effect |
 | --- | --- |
+| `/wtf` | open or close the window (also `/wtf show`) |
+| `/wtf help` | list the commands in the chat |
 | `/wtf sync` | take a snapshot and `/reload`, so app and server see current data |
 | `/wtf items [full]` | read stats and tooltips of the equippable auction house items (only new ones, with `full` all of them), then `/reload` |
 | `/wtf auto on\|off` | run the item export when the auction house closes (default: on) |
 | `/wtf status` | last snapshot, bank scan, item export, recipes, requests, lists from the app, export errors |
-| `/wtf show` | open or close the lists from the app |
-| `/wtf price [name]` | the price history tab, searching for the name, item ID or link if one is given |
+| `/wtf price [name]` | the Prices tab, searching for the name, item ID or link if one is given |
 | `/wtf lists on\|off` | keep Auctionator shopping lists `WoW Tools Forever: <list>` with what the lists say to buy (default: on) |
 | `/wtf tips on\|off` | lines from the app in item tooltips (default: on) |
 | `/wtf ah on\|off` | open the lists together with the auction house (default: on) |
 | `/wtf minimap on\|off` | show or hide the minimap icon (default: on) |
+| `/wtf settings` | open the addon's page in the game's options |
 
 ## Minimap icon
 
 A draggable button around the minimap gives quick access without typing commands:
 
 - **Left-click**: open or close the WoW Tools Forever window
-- **Right-click**: open the Price history tab
-- **Shift+Right-click**: take a snapshot and `/reload` (`/wtf sync`)
+- **Right-click**: open the settings (not in combat, the client does not allow it)
 - **Drag**: move the icon around the minimap (position is saved across sessions)
+
+The Addon Compartment entry and the LibDataBroker launcher take the same clicks.
 
 Toggle visibility with `/wtf minimap on|off`.
 
@@ -46,12 +49,17 @@ Toggle visibility with `/wtf minimap on|off`.
 
 The desktop app computes AH upgrades, writs, trade crates, profession recipes and consumables from the exported data. It writes the result into `AppData.lua` in the addon folder, and the game reads that file on the next `/reload`. So new data needs two reloads: one that saves the scan for the app, and one that loads what the app made of it.
 
-- **Window** (`/wtf show`, minimap left-click, Addon Compartment, LDB, Blizzard Settings, or together with the auction house): a dark stone panel matching the desktop app, with a slim title bar (logo, title, scan timestamp, close button), flat underline tabs along the top edge (with hover tooltips and the price history separated on the right), a context strip with an **inline item filter box** and **"Shopping only" toggle**, and a dark inset body with a thin scrollbar. Section headers sit on elevated cards with a gold accent bar and a compact "Search" button; item rows show a crisp 1px quality border around cropped icons, a left gold accent bar and `*` on shopping-list items, editable checkboxes & `+/-` quantity controls, tree connectors for indented sub-rows, alternating stripes, amount, note and price in coins. Along the footer: "Open with the auction house", a visible `/reload` sync notice when local shopping overrides exist, "Reset list", and the primary "Search the shopping list" button. When no `AppData.lua` is present yet, the empty state offers direct **Sync & Reload** and **Open Price History** action buttons.
-  - Drag the corner grip in the bottom right to resize the window: more rows, a wider info column, a wider price history graph. Right-click the grip for the default size. Position, size and the open tab are kept. Escape closes it.
-  - Click an item to search it in the auction house.
-  - Shift-click an item to link it, into the chat or into the search box of the auction house.
-  - Right-click an item to see its price history.
-  - "Search" on a section header searches all of its items at once, "Search the shopping list" every marked item of the tab. Both need Auctionator.
+- **Window** (`/wtf`, minimap left-click, Addon Compartment, LDB, the settings, or together with the auction house): a dark stone panel matching the desktop app, with three tabs.
+  - **Shopping** holds the lists you can edit, AH upgrades and consumables, one section each. What is on the shopping list comes first (gold bar on the left), the other candidates follow below, by slot or kind. The check box puts an item on the list or takes it off, `-` and `+` set the amount of consumables. "Shopping only" hides the candidates; the toggle is remembered.
+  - **Crafting** holds writs, trade crates and professions, one section each, and any list a newer app sends that this version does not know.
+  - **Prices** is the [price history](#price-history).
+  - Column headers name the item, the amount, the gain or other info, and the price. The filter box narrows the tab down by name, info or item ID.
+  - Every row ends with two icons: the magnifier searches the item in the auction house, the chart opens its price history. "Search" on a header searches that section, "Search all in AH" everything on the shopping lists of the tab. Searching several items at once needs Auctionator, and at most 60 go into one search. While the auction house is closed these buttons are off, and their tooltips say so.
+  - Shortcuts: click a row to search it, right-click it for its price history, shift-click it to link it into the chat or into the search box of the auction house.
+  - The title bar shows how old the data is (amber from one day on; the times are in the tooltip), **Sync (reloads UI)** (the same as `/wtf sync`), a gear for the settings and the close button. No other control in the window reloads the UI, except the same button in the empty view.
+  - "List changes not synced" appears after you edited or reset a shopping list and goes away with the next `/reload`, which writes the change to the disk for the app.
+  - The footer shows the number of items and, once you have changed a shopping list, "Reset list": back to the automatic recommendations. If both lists are changed, it asks which one.
+  - Drag the corner grip in the bottom right to resize the window: more rows, wider name and info columns, a wider price history graph. Right-click the grip for the default size. Position, size and the open tab are kept. Escape closes it.
 - **Auctionator shopping lists** `WoW Tools Forever: <list>` hold the marked items of each list, with the amount to buy. They are written once per data file and character, a few seconds after login, and removed when a list has nothing to buy any more. What you change in them stays until the app sends new data.
 - **Tooltips**: items the lists know get light blue lines, for example "Upgrade for Chest: +12.5 points, no. 1 in the AH scan", "Reagent for Mana Potion: profit 12s per craft" or "For a writ (Journeyman): hand in 4x".
 - **Merchants**: when a merchant sells a recipe the app found worth learning, the addon says so in the chat.
@@ -73,7 +81,7 @@ A row is `{id, name, q (quality), n (amount), info, price (copper), shop (to buy
 
 ## Price history
 
-The last tab of the window, "Price history", works without the app and without a `/reload`: it reads Auctionator's price database (and displays a live multi-source fallback quote from TradeSkillMaster, RECrystallize, Oribos Exchange, The Undermine Journal, Aux, AuctionDB, Auctioneer, AuctionLite, or `GetAuctionBuyout` when Auctionator has no scan history for an item).
+The last tab of the window, "Prices", works without the app and without a `/reload`: it reads Auctionator's price database (and displays a live multi-source fallback quote from TradeSkillMaster, RECrystallize, Oribos Exchange, The Undermine Journal, Aux, AuctionDB, Auctioneer, AuctionLite, or `GetAuctionBuyout` when Auctionator has no scan history for an item).
 
 - **Layout**: the search box (with Up/Down arrow keyboard navigation) and the results on the left, on the right the item (icon, name, last price), the graph in an inset of its own and the statistics below it.
 - **Search** by name (every word must be in the name, any case), item ID (`2447` or `#2447`) or item link. Shift-click an item into the search box, as in the profession window. An empty box lists the items you looked at last.
@@ -114,7 +122,7 @@ WoWToolsForever_AppRequest = { id = 1, action = "items", full = false }
 
 ## Development
 
-`tests/test_addon.py` runs the addon in Lua 5.4 against a stubbed WoW API (snapshot, combat, bank, payouts, recipes, vendor prices, item export, requests, the list window with search, shopping lists, tooltip lines and vendor hints, minimap button, both languages, the `.toc`):
+`tests/test_addon.py` runs the addon in Lua 5.4 against a stubbed WoW API (snapshot, combat, bank, payouts, recipes, vendor prices, item export, requests, the list window with search, its three tabs, shopping lists, settings, tooltip lines and vendor hints, minimap button, both languages, the `.toc`):
 
 ```
 uv run tests/test_addon.py
@@ -124,7 +132,7 @@ The game itself runs Lua 5.1 with its own API, so a change still needs a look in
 
 The window uses a custom dark stone theme (1px pixel-aligned borders, flat underline tabs, flat buttons, thin scrollbars, cropped icons with 1px quality frames) without relying on Blizzard panel templates. The magnifier atlas (`common-search-magnifyingglass`) is looked up via `C_Texture.GetAtlasInfo` first and falls back to an icon texture.
 
-`WoWToolsForever.lua` is the export, `Lists.lua` the window, tooltips and shopping lists, `History.lua` the price history tab, and `Minimap.lua` the minimap icon.
+`WoWToolsForever.lua` is the export, `Lists.lua` the window, tooltips and shopping lists, `History.lua` the Prices tab, and `Minimap.lua` the minimap icon.
 
 Texts live in `Locales.lua`. English is the default; a language only lists what it translates. To add a language, add a block for its `GetLocale()` code.
 

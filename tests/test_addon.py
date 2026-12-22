@@ -929,18 +929,46 @@ def app_data(hash_="h1", writ_shop="true", extra=""):
     }} }}"""
 
 
+def editable_data(hash_="e1", upg_cfg="", cons_cfg=""):
+    """Both lists the player can edit, and one that is not."""
+    return f"""{{ version = 1, generated = 1763400500, hash = "{hash_}", locale = "enUS", scanDate = "2026-11-18", chars = {{
+      Tester = {{ level = 46,
+        lists = {{
+          {{ key = "upgrades", title = "AH upgrades", note = "Budget {{m:150000}}", {upg_cfg} sections = {{
+            {{ title = "Best package", rows = {{
+              {{ id = 1001, name = "Sent Hat Name", q = 2, price = 90000, shop = true }},
+              {{ id = 1002, name = "Staff of Waiting", q = 3, price = 12345, shop = true }} }} }},
+            {{ title = "Head", rows = {{
+              {{ id = 1001, name = "Sent Hat Name", q = 2, price = 90000 }},
+              {{ id = 1003, name = "Old Boots", price = 100 }} }} }} }} }},
+          {{ key = "consumables", title = "Consumables", note = "Level 46", {cons_cfg} sections = {{
+            {{ title = "Fight set", rows = {{
+              {{ id = 13454, name = "Greater Arcane Elixir", q = 1, price = 45000, shop = true }} }} }},
+            {{ title = "Healing potions", rows = {{
+              {{ id = 3928, name = "Superior Healing Potion", q = 1, price = 2500, shop = true }},
+              {{ id = 1710, name = "Greater Healing Potion", q = 1, price = 900 }} }} }} }} }},
+          {{ key = "writs", title = "Writs", sections = {{
+            {{ title = "Journeyman", rows = {{
+              {{ id = 2447, name = "Friedensblume", n = 20, price = 400, shop = true }} }} }} }} }},
+        }},
+        tips = {{}}, vendor = {{}},
+      }}
+    }} }}"""
+
+
 def window(lua):
     return lua.globals().WoWToolsForeverListFrame
 
 
 def visible(lua):
-    """The rows on screen: ("head", title, note) or ("item", name, info, price)."""
+    """The rows on screen: ("list", title, note), ("head", title, note) for a section of the list, or
+    ("item", name, info, price)."""
     out = []
     for line in lua_to_py_list(window(lua).rows):
         if not line.shown:
             continue
         if line.head.shown:
-            out.append(("head", line.head.text, line.note.text))
+            out.append(("list" if line.accent.shown else "head", line.head.text, line.note.text))
         else:
             out.append(("item", line.name.text, line.info.text, line.price.text))
     return out
@@ -956,7 +984,7 @@ def last_point(w):
 
 
 def tabs(lua):
-    """The list tabs on screen: (title, selected). The selected one shows the gold underline bar."""
+    """The tabs on screen: (title, selected). The selected one shows the gold underline bar."""
     out = []
     for t in lua_to_py_list(window(lua).tabs):
         if t.shown:
@@ -973,6 +1001,30 @@ def click(widget):
     widget.Click(widget)
 
 
+SHOPPING, CRAFTING, PRICES = 1, 2, 3  # the tabs, in w.tabs
+
+
+def row_of(lua, name):
+    """The row on screen that shows the item."""
+    found = [line for line in lua_to_py_list(window(lua).rows)
+             if line.shown and not line.head.shown and line.name.text.endswith(name)]
+    assert len(found) == 1, (name, visible(lua))
+    return found[0]
+
+
+def tooltip_of(lua, widget):
+    widget.scripts.OnEnter(widget)
+    return lua_to_py(lua.globals().GameTooltip.lines)
+
+
+def open_ah(lua):
+    lua.execute("AuctionHouseFrame.shown = true; fire('AUCTION_HOUSE_SHOW')")
+
+
+def close_ah(lua):
+    lua.execute("AuctionHouseFrame.shown = false; fire('AUCTION_HOUSE_CLOSED')")
+
+
 def test_lists_window():
     lua = new_runtime()
     load_addon(lua, data=app_data())
@@ -981,67 +1033,73 @@ def test_lists_window():
     slash(lua, "show")
     w = window(lua)
     assert w.shown and "WoWToolsForeverListFrame" in lua_to_py(lua.globals().UISpecialFrames)
-    # Modern dark stone panel: title bar with coin logo, close button, top underline tabs and note strip.
+    # Modern dark stone panel: title bar with coin logo and close button, top underline tabs, filter strip.
     assert w.title.text == "WoW Tools Forever" and "Media\\Icon" in w.logo.texture and w.close.shown
-    assert tabs(lua) == [("AH upgrades", True), ("Writs", False), ("Nothing to buy", False)], "broken lists are skipped"
-    assert w.note.text == "Budget 15g 0s 0c" and w.hint.text == ""
-    assert "2026-11-18" in w.sub.text and w.empty.text == ""
+    assert tabs(lua) == [("Shopping", True), ("Crafting", False), ("Prices", False)]
+    assert w.strip.shown and w.empty.text == ""
+    c = w.cols
+    assert c.shown and [c.item.text, c.amount.text, c.info.text, c.price.text] == ["Item", "Amount", "Gain / info", "Price"]
+    # What is on the shopping list comes first, each item once; the candidates follow in their sections.
     assert visible(lua) == [
-        ("head", "Best package", "+12.5 points for 9g 0s 0c"),
-        # The game's name wins over the one the app sent; * marks the shopping list.
-        ("item", "|cffffd100*|r Hat of Testing", "Head +12.5", "9g 0s 0c"),
-        ("item", "|cffffd100*|r Staff of Waiting", "Staff +3.0", "1g 23s 45c"),
+        ("list", "AH upgrades", "Budget 15g 0s 0c"),
+        # The game's name wins over the one the app sent; the gold bar and the check mark the shopping list.
+        ("item", "Hat of Testing", "Head +12.5", "9g 0s 0c"),
+        ("item", "Staff of Waiting", "Staff +3.0", "1g 23s 45c"),
         ("head", "Head", "now: Old Hat"),
-        ("item", "Hat of Testing", "+12.5", "9g 0s 0c"),
         ("item", "Old Boots", "+1.0", "0g 1s 0c"),
     ], visible(lua)
-    assert w.rows[2].icon.texture == 131001 and not w.slider.shown and w.buy.enabled
+    assert w.count.text == "3 items, 2 on the shopping list"
+    assert w.rows[2].icon.texture == 131001 and not w.slider.shown
     # Icons get a crisp 1px quality border from uncommon on; shopping rows get a left gold accent bar;
     # every other row of a section a stripe; headers get a card background and search button, no highlight.
-    hat, staff, boots = w.rows[2], w.rows[3], w.rows[6]
+    hat, staff, boots = w.rows[2], w.rows[3], w.rows[5]
     assert hat.icon.border.shown and staff.icon.border.shown and not boots.icon.border.shown
     assert hat.shopBar.shown and staff.shopBar.shown and not boots.shopBar.shown
-    assert not hat.stripe.shown and staff.stripe.shown and not w.rows[5].stripe.shown and boots.stripe.shown
-    assert w.rows[1].search.shown and w.rows[1].headBg.shown and not w.rows[1].hl.shown and not w.rows[1].icon.shown and hat.hl.shown
+    assert not hat.stripe.shown and staff.stripe.shown and not boots.stripe.shown
+    head = w.rows[1]
+    assert head.search.shown and head.headBg.shown and not head.hl.shown and not head.icon.shown and hat.hl.shown
+    assert not head.searchAH.shown and not head.historyBtn.shown and not head.shopCheck.shown
 
-    # The second tab has more rows than fit: scrolling by wheel and by the slim slider.
-    click(w.tabs[2])
-    assert tabs(lua)[:2] == [("AH upgrades", False), ("Writs", True)] and account(lua)["ui"]["tab"] == "writs"
-    assert w.note.text == "" and w.hint.text.startswith("Click: search")
+    # Crafting holds every other list, also one with a key this version does not know.
+    click(w.tabs[CRAFTING])
+    assert tabs(lua) == [("Shopping", False), ("Crafting", True), ("Prices", False)]
+    assert account(lua)["ui"]["tab"] == "crafting"
     rows = visible(lua)
-    assert len(rows) == 16 and rows[0] == ("head", "Journeyman", "") and w.slider.shown and w.slider.high == 34 - 16
+    assert len(rows) == 16 and rows[:2] == [("list", "Writs", ""), ("head", "Journeyman", "")]
+    assert w.slider.shown and w.slider.high == 38 - 16
     # An item the client does not know keeps the name the app sent, with its escaped "|".
-    assert rows[1] == ("item", "|cffffd100*|r Writ: Elixir || Wisdom", "net -0g 5s 0c", "0g 50s 0c")
-    assert rows[2][1] == "|cffffd100*|r Peacebloom" and w.rows[3].count.text == "x20" and w.rows[2].count.text == ""
+    assert rows[2] == ("item", "Writ: Elixir || Wisdom", "net -0g 5s 0c", "0g 50s 0c")
+    assert rows[3][1] == "Peacebloom" and w.rows[4].count.text == "x20" and w.rows[3].count.text == ""
     indent = lambda line: last_point(line.icon)[4]
-    assert (indent(w.rows[2]), indent(w.rows[3])) == (8, 26), "sub rows are indented"
-    assert not w.rows[2].branchV.shown and w.rows[3].branchV.shown and w.rows[3].branchH.shown
+    assert (indent(w.rows[3]), indent(w.rows[4])) == (8, 26), "sub rows are indented"
+    assert not w.rows[3].branchV.shown and w.rows[4].branchV.shown and w.rows[4].branchH.shown
+    assert w.count.text == "34 items, 3 on the shopping list"
+    # More rows than fit: scrolling by wheel and by the slim slider.
     w.scripts.OnMouseWheel(w, -1)
-    assert visible(lua)[1] == ("item", "Filler 0", "", "") and w.slider.value == 3
-    w.slider.SetValue(w.slider, 18)
-    assert visible(lua)[-1][1] == "Filler 29" and len(visible(lua)) == 16
+    assert visible(lua)[2] == ("item", "Filler 0", "", "") and w.slider.value == 3
+    w.slider.SetValue(w.slider, 22)
+    end = [("item", "Filler 29", "", "0g 0s 29c"), ("list", "Nothing to buy", ""), ("head", "Potions", ""),
+           ("item", "Minor Healing Potion", "", "")]
+    assert visible(lua)[-4:] == end and len(visible(lua)) == 16
     w.scripts.OnMouseWheel(w, -5)
-    assert visible(lua)[-1][1] == "Filler 29", "scrolling stops at the end"
+    assert visible(lua)[-4:] == end, "scrolling stops at the end"
     w.scripts.OnMouseWheel(w, 50)
-    assert visible(lua)[0] == ("head", "Journeyman", "")
+    assert visible(lua)[0] == ("list", "Writs", "")
 
-    # The tab is remembered, also over a /reload; a list without anything to buy disables the button.
+    # The tab is remembered, also over a /reload.
     slash(lua, "show")
     assert not w.shown
     load_addon(lua, data=app_data())
     slash(lua, "show")
-    assert tabs(lua)[1] == ("Writs", True) and not window(lua).historyTab.bar.shown
-    click(window(lua).tabs[3])
-    assert visible(lua) == [("head", "Potions", ""), ("item", "Minor Healing Potion", "", "")]
-    assert window(lua).buy.enabled is False
+    assert tabs(lua)[1] == ("Crafting", True)
 
-    # The tabs sit in a horizontal top strip, left to right, with a separator before Price history.
+    # The tabs sit in a horizontal top strip, left to right.
     w = window(lua)
-    row = [t for t in lua_to_py_list(w.tabs) if t.shown] + [w.historyTab]
-    assert w.tabSep.shown and row[-1].text == "Price history"
+    row = lua_to_py_list(w.tabs)
     xs = [last_point(t)[4] for t in row]
     assert xs == sorted(xs) and all(last_point(t)[5] == -36 for t in row), xs
     assert all(64 <= t.width <= w.maxTabWidth for t in row)
+    assert tooltip_of(lua, row[1]) == ["Crafting", "Writs, Nothing to buy"]
 
     # Close button hides the window; dragging saves the position.
     click(w.close)
@@ -1052,6 +1110,108 @@ def test_lists_window():
     slash(lua, "status")
     assert any("lists from the app: 3, computed" in line for line in printed(lua)), printed(lua)
     print("ok test_lists_window")
+
+
+def test_slash_toggles_the_window():
+    lua = new_runtime()
+    load_addon(lua, data=app_data())
+    before = len(printed(lua))
+    slash(lua, "")
+    assert window(lua).shown
+    slash(lua, "  ")
+    assert not window(lua).shown and len(printed(lua)) == before, "no help text in the chat"
+    slash(lua, "help")
+    out = printed(lua)[before:]
+    assert not window(lua).shown and len(out) == 14 and out[0].split("|r ")[1].startswith("/wtf - open or close"), out
+    slash(lua, "nonsense")
+    assert len(printed(lua)) == before + 28, "an unknown command shows the help"
+    print("ok test_slash_toggles_the_window")
+
+
+def test_saved_tab_of_older_versions():
+    # Up to 2.7.0 every list was a tab of its own.
+    for old, new in (("upgrades", "shopping"), ("consumables", "shopping"), ("writs", "crafting"), ("recipes", "crafting"),
+                     ("history", "prices"), ("prices", "prices"), (None, "shopping")):
+        lua = new_runtime()
+        lua.execute("WoWToolsForever_Account = { ui = { tab = %s } }" % (f'"{old}"' if old else "nil"))
+        load_addon(lua, data=app_data())
+        slash(lua, "")
+        assert account(lua)["ui"]["tab"] == new, (old, account(lua)["ui"]["tab"])
+        assert [t.key for t in lua_to_py_list(window(lua).tabs) if t.selected] == [new]
+    print("ok test_saved_tab_of_older_versions")
+
+
+def test_title_bar():
+    lua = new_runtime()
+    lua.execute("""Settings = { RegisterCanvasLayoutCategory = function(panel, name)
+                       settingsPanel = panel
+                       return { GetID = function() return 77 end }
+                     end,
+                     RegisterAddOnCategory = function() end,
+                     OpenToCategory = function(id) opened = (opened or 0) + 1; openedID = id end }""")
+    load_addon(lua, data=app_data())
+    # The age of the data: generated is 1763400500, the clock of the stubs starts at 1763401000.
+    ages = []
+    for moved in (0, 3 * 3600, 23 * 3600, 60 * 3600):
+        lua.execute(f"clock = 1763400000 + {moved}")
+        slash(lua, "show")
+        w = window(lua)
+        ages.append((w.age.label.text, bool(w.age.old)))
+        slash(lua, "show")
+    assert ages == [("Data 8 min old", False), ("Data 3 h old", False), ("Data 23 h old", False), ("Data 2 days old", True)], ages
+    slash(lua, "show")
+    tip = tooltip_of(lua, w.age)
+    assert tip[0].startswith("AH scan 2026-11-18, computed 2025-11-") and tip[1].startswith("Older than a day"), tip
+
+    # The gear, /wtf settings and the launchers open the settings, but not in combat.
+    click(w.gear)
+    assert lua.globals().opened == 1 and lua.globals().openedID == 77
+    slash(lua, "settings")
+    assert lua.globals().opened == 2
+    lua.execute("combat = true")
+    click(w.gear)
+    assert lua.globals().opened == 2 and printed(lua)[-1].endswith("cannot be opened in combat.")
+    lua.execute("combat = false")
+
+    # The sync button says that it reloads, and does.
+    assert "reloads UI" in w.sync.text and lua.globals().reloaded is False
+    click(w.sync)
+    assert lua.globals().reloaded is True
+    # Without data there is no age.
+    lua = new_runtime()
+    load_addon(lua, data="nil")
+    slash(lua, "")
+    assert not window(lua).age.shown and window(lua).sync.shown
+    # Without the settings API the gear says where to look.
+    click(window(lua).gear)
+    assert "could not be opened" in printed(lua)[-1]
+    print("ok test_title_bar")
+
+
+def test_settings_panel():
+    """The check box for the auction house writes the setting everything else reads."""
+    lua = new_runtime()
+    lua.execute("""WoWToolsForever_Account = { ui = { autoOpen = false } }
+                   Settings = { RegisterCanvasLayoutCategory = function(panel) settingsPanel = panel; return { ID = 5 } end,
+                                RegisterAddOnCategory = function() end }""")
+    load_addon(lua, data=app_data())
+    checks = [f for f in lua_to_py_list(lua.globals().frames) if f.template == "UICheckButtonTemplate"]
+    ah = [c for c in checks if c.Text.text == "Open with the auction house"]
+    assert len(checks) == 4 and len(ah) == 1
+    panel = lua.globals().settingsPanel
+    panel.scripts.OnShow(panel)
+    assert ah[0].checked is True and "autoOpen" not in account(lua)["ui"], "the stray key of older versions goes"
+    ah[0].checked = False
+    click(ah[0])
+    assert account(lua)["ui"]["ah"] is False and "autoOpen" not in account(lua)["ui"]
+    open_ah(lua)
+    assert window(lua) is None, "the window stays closed"
+    slash(lua, "ah on")
+    panel.scripts.OnShow(panel)
+    assert ah[0].checked is True
+    open_ah(lua)
+    assert window(lua).shown
+    print("ok test_settings_panel")
 
 
 def resize(w, width, height):
@@ -1065,11 +1225,12 @@ def test_lists_window_resize():
     load_addon(lua, data=app_data())
     slash(lua, "show")
     w = window(lua)
-    # 16 rows of 24 inside the dark inset body (98px header + 44px footer + 8px row padding).
-    assert (w.width, w.height) == (760, 534) and len(lua_to_py_list(w.rows)) == 16
-    assert w.rows[1].info.width == 250
-    click(w.tabs[2])
-    assert len(visible(lua)) == 16 and w.slider.high == 34 - 16
+    # 16 rows of 24 inside the dark inset body (98px header + 44px footer + 20px column headers + 8px row padding).
+    assert (w.width, w.height) == (860, 554) and len(lua_to_py_list(w.rows)) == 16
+    info = w.rows[1].info.width
+    assert info == w.cols.info.width and info > 150
+    click(w.tabs[CRAFTING])
+    assert len(visible(lua)) == 16 and w.slider.high == 38 - 16
 
     # Larger: more rows (made when needed), a wider info column, fewer to scroll, wider tabs.
     grip = w.grip
@@ -1077,18 +1238,18 @@ def test_lists_window_resize():
     resize(w, 960, 702)
     grip.scripts.OnMouseUp(grip, "LeftButton")
     assert account(lua)["ui"]["size"] == [960, 702]
-    assert len(visible(lua)) == 23 and w.slider.high == 34 - 23 and w.rows[1].info.width == 346
+    assert len(visible(lua)) == 22 and w.slider.high == 38 - 22 and w.rows[1].info.width == info + 50
 
     # The price history uses the room: wider result list, more result rows, larger chart card.
-    # Panel area: 960 - 20 = 940 wide, 702 - 142 = 560 high.
+    # Panel area: 960 - 20 = 940 wide, 702 - 117 = 585 high (no strip below the tabs).
     slash(lua, "price Peacebloom")
     h = history_panel(lua)
-    assert h.list.width == 286 and h.rows[1].width == 286 - 14 and len(lua_to_py_list(h.rows)) == 21
-    assert h.frame.width == 940 - 296 and h.frame.height == 560 - 110
-    assert h.plot.width == (940 - 296) - 68 - 16 and h.plot.height == (560 - 110) - 38
+    assert h.list.width == 286 and h.rows[1].width == 286 - 14 and len(lua_to_py_list(h.rows)) == 22
+    assert h.frame.width == 940 - 296 and h.frame.height == 585 - 94
+    assert h.plot.width == (940 - 296) - 68 - 16 and h.plot.height == (585 - 94) - 38
     assert h.plot.lines.used == 2 and h.plot.textures["items"][1].width == h.plot.width
     resize(w, 760, 534)
-    assert h.plot.width == (740 - 246) - 68 - 16 and h.plot.height == (392 - 110) - 38
+    assert h.plot.width == (740 - 246) - 68 - 16 and h.plot.height == (417 - 94) - 38
     assert len([line for line in lua_to_py_list(h.rows) if line.shown]) <= 15
     resize(w, 960, 702)
 
@@ -1096,24 +1257,40 @@ def test_lists_window_resize():
     load_addon(lua, data=app_data())
     slash(lua, "show")
     w = window(lua)
-    assert (w.width, w.height) == (960, 702) and len(visible(lua)) == 0, "the price history tab is open"
-    click(w.tabs[2])
-    assert len(visible(lua)) == 23
+    assert (w.width, w.height) == (960, 702) and len(visible(lua)) == 0, "the prices tab is open"
+    click(w.tabs[CRAFTING])
+    assert len(visible(lua)) == 22
     w.grip.Click(w.grip, "RightButton")
-    assert (w.width, w.height) == (760, 534) and len(visible(lua)) == 16 and "size" not in account(lua)["ui"]
+    assert (w.width, w.height) == (860, 554) and len(visible(lua)) == 16 and "size" not in account(lua)["ui"]
     assert not any(line.shown for line in lua_to_py_list(w.rows)[16:])
 
-    # A broken size in the settings is clamped to the bounds; at the smallest width the tabs still fit.
+    # A broken size in the settings is clamped to the bounds.
     lua.execute("WoWToolsForever_Account.ui.size = { 5000, 10 }")
     load_addon(lua, data=app_data())
     slash(lua, "show")
     w = window(lua)
-    assert (w.width, w.height) == (1600, 420) and len(lua_to_py_list(w.rows)) == 11
-    resize(w, 640, 420)
-    row = [t for t in lua_to_py_list(w.tabs) if t.shown] + [w.historyTab]
-    rightEdge = last_point(row[-1])[4] + row[-1].width
-    assert rightEdge <= 640 - 10, (rightEdge, [t.width for t in row])
+    assert (w.width, w.height) == (1600, 420) and len(lua_to_py_list(w.rows)) == 10
     assert char(lua)["errors"] == {}
+
+    # A size saved by an older version, below today's minimum, grows to it. There everything still fits, in
+    # both languages. The stubs measure 7 per byte, a bit more than the game's small font needs.
+    for locale in ("enUS", "deDE"):
+        lua = new_runtime(locale)
+        lua.execute("WoWToolsForever_Account = { ui = { size = { 640, 420 } } }")
+        load_addon(lua, data=editable_data())
+        slash(lua, "show")
+        w = window(lua)
+        assert (w.width, w.height) == (740, 420)
+        right_edge = last_point(w.tabs[PRICES])[4] + w.tabs[PRICES].width
+        assert right_edge <= 740 - 10, (locale, right_edge)
+        assert w.nameWidth >= 130 and w.rows[1].info.width >= 150, (locale, w.nameWidth, w.rows[1].info.width)
+        click(row_of(lua, "Old Boots").shopCheck)
+        assert w.syncNotice.shown and w.resetShop.shown
+        width = lambda text: len(text) * 7
+        title_bar = 41 + width(w.title.text) + 12 + w.age.width + 12 + w.sync.width + 6 + w.gear.width + 6 + w.close.width + 6
+        strip = 12 + w.filterBox.width + 6 + w.shopOnlyBtn.width + 10 + w.syncNotice.width + 14
+        footer = 14 + width(w.count.text) + 10 + w.resetShop.width + 8 + w.buy.width + 24
+        assert max(title_bar, strip, footer) <= 740, (locale, title_bar, strip, footer)
     print("ok test_lists_window_resize")
 
 
@@ -1122,58 +1299,105 @@ def test_lists_search():
     load_addon(lua, data=app_data())
     slash(lua, "show")
     w = window(lua)
-    click(w.rows[2])
+    # With the auction house closed the search buttons are off and say why; the click on the row tells it too.
+    hat = w.rows[2]
+    assert hat.searchAH.shown and hat.searchAH.icon.shown and tooltip_of(lua, hat.searchAH)[0] == "Search AH"
+    for button in (hat.searchAH, w.rows[1].search, w.rows[4].search, w.buy):
+        assert button.enabled is False and "The auction house is closed" in tooltip_of(lua, button)[1], tooltip_of(lua, button)
+    click(hat.searchAH)
+    click(hat)
     assert printed(lua)[-1].endswith("open the auction house first.") and not lua_to_py(lua.globals().searches)
 
-    lua.execute("AuctionHouseFrame.shown = true; fire('AUCTION_HOUSE_SHOW')")
-    click(w.rows[2])
-    click(w.rows[1].search)   # the section "Best package"
+    open_ah(lua)
+    assert hat.searchAH.enabled and w.buy.enabled and len(tooltip_of(lua, w.buy)) == 2
+    click(hat.searchAH)
+    click(hat)
+    click(w.rows[1].search)   # the shopping list of the upgrades
+    click(w.rows[4].search)   # the section "Head": what is not on the shopping list yet
     click(w.buy)
-    click(w.tabs[2])
-    click(w.buy)              # a name Auctionator cannot take is left out
-    assert lua_to_py(lua.globals().searches) == [
-        ["Hat of Testing"], ["Hat of Testing", "Staff of Waiting"], ["Hat of Testing", "Staff of Waiting"],
-        ["Writ: Elixir | Wisdom", "Peacebloom x20"]], lua_to_py(lua.globals().searches)
+    click(w.tabs[CRAFTING])
+    click(w.rows[2].search)   # a section searches all of its items; at most 60, a name Auctionator cannot take is left out
+    click(w.buy)
+    searches = lua_to_py(lua.globals().searches)
+    assert searches[:5] == [["Hat of Testing"], ["Hat of Testing"], ["Hat of Testing", "Staff of Waiting"], ["Old Boots"],
+                            ["Hat of Testing", "Staff of Waiting"]], searches
+    assert len(searches[5]) == 32 and searches[6] == ["Writ: Elixir | Wisdom", "Peacebloom x20"], searches
+    assert not row_of(lua, "Bad;Name").searchAH.shown and row_of(lua, "Filler 1").searchAH.shown
 
     # Shift-click hands the game a link: the client puts it into the chat or the auction house search.
     lua.execute("modified = true")
-    click(w.rows[2])
     click(w.rows[3])
+    click(w.rows[4])
     lua.execute("modified = false")
     links = lua_to_py(lua.globals().linked)
     assert "|Hitem:264012:" in links[0] and "[Writ: Elixir | Wisdom]" in links[0] and links[0].startswith("|cffffffff")
-    assert links[1] == lua.eval("link(2447)") and len(lua_to_py(lua.globals().searches)) == 4
+    assert links[1] == lua.eval("link(2447)") and len(lua_to_py(lua.globals().searches)) == 7
 
-    # The tooltip of a row: the item, what the list says about it, and how to use the row.
-    click(w.tabs[1])
-    w.rows[2].scripts.OnEnter(w.rows[2])
-    tip = lua_to_py(lua.globals().GameTooltip.lines)
+    # The tooltip of a row: the item, what the list and its section say about it, and how to use the row.
+    click(w.tabs[SHOPPING])
+    tip = tooltip_of(lua, w.rows[2])
     assert tip[0] == "Hat of Testing" and "Head +12.5" in tip and "On the shopping list" in tip, tip
+    assert "Best package: +12.5 points for 9g 0s 0c" in tip, tip
     assert "Upgrade for Head: +12.5 points (9g 0s 0c)" in tip and tip[-1].startswith("Click: search")
 
+    # The price history of a row: by its button, or by a right-click.
+    for open_history in (lambda: click(row_of(lua, "Old Boots").historyBtn),
+                         lambda: w.rows[5].Click(w.rows[5], "RightButton")):
+        click(w.tabs[SHOPPING])
+        open_history()
+        assert w.tabs[PRICES].selected and history_panel(lua).title.text.endswith("Old Boots|r")
+    click(w.tabs[SHOPPING])
+    assert tooltip_of(lua, w.rows[2].historyBtn)[0] == "Price history"
+
+    # Closing the auction house turns the buttons off again.
+    close_ah(lua)
+    assert w.rows[2].searchAH.enabled is False and w.buy.enabled is False
+    # Its frame may close only after the event.
+    open_ah(lua)
+    lua.execute("fire('AUCTION_HOUSE_CLOSED'); AuctionHouseFrame.shown = false")
+    assert w.buy.enabled is True
+    lua.execute("advance(1)")
+    assert w.buy.enabled is False
+
     # Without Auctionator one item goes into Blizzard's search bar; several cannot be searched.
+    open_ah(lua)
     lua.execute("Auctionator.API = nil")
-    click(w.rows[2])
+    click(w.rows[2].searchAH)
     assert lua_to_py(lua.globals().AuctionHouseFrame.searched) == ["Hat of Testing"]
     click(w.buy)
-    assert printed(lua)[-1].endswith("needs Auctionator.") and len(lua_to_py(lua.globals().searches)) == 4
+    assert printed(lua)[-1].endswith("needs Auctionator.") and len(lua_to_py(lua.globals().searches)) == 7
+
+    # Nothing on the shopping list: "Search all" is off and says so. More than 60 items: the chat says so.
+    lua = new_runtime()
+    load_addon(lua, data=app_data(writ_shop="false"))
+    open_ah(lua)
+    w = window(lua)
+    click(w.tabs[CRAFTING])
+    assert w.buy.enabled is False and tooltip_of(lua, w.buy)[1] == "Nothing is on the shopping list."
+    many = "".join(f'{{ id = {5000 + i}, name = "Filler {i}", shop = true }}, ' for i in range(70))
+    lua = new_runtime()
+    load_addon(lua, data='{ hash = "m", chars = { Tester = { lists = { { key = "writs", title = "Writs", sections = '
+                         '{ { title = "T", rows = { ' + many + '} } } } } } } }')
+    open_ah(lua)
+    click(window(lua).tabs[CRAFTING])
+    click(window(lua).buy)
+    assert len(lua_to_py(lua.globals().searches)[0]) == 60 and printed(lua)[-1].endswith("searching the first 60 of 70 items.")
     print("ok test_lists_search")
 
 
 def test_lists_open_with_the_auction_house():
     lua = new_runtime()
     load_addon(lua, data=app_data())
-    lua.execute("AuctionHouseFrame.shown = true; fire('AUCTION_HOUSE_SHOW')")
+    open_ah(lua)
     w = window(lua)
-    assert w.shown and w.auto.checked is True
+    assert w.shown
     lua.execute("AuctionHouseFrame.shown = false; fire('AUCTION_HOUSE_CLOSED')")
     assert not w.shown, "what opened with the auction house closes with it"
     slash(lua, "show")
     lua.execute("fire('AUCTION_HOUSE_SHOW'); fire('AUCTION_HOUSE_CLOSED')")
     assert w.shown, "a window the player opened stays"
     w.Hide(w)
-    w.auto.checked = False
-    click(w.auto)
+    slash(lua, "ah off")
     assert account(lua)["ui"]["ah"] is False
     lua.execute("fire('AUCTION_HOUSE_SHOW')")
     assert not w.shown
@@ -1288,8 +1512,12 @@ def test_lists_without_or_with_bad_data():
             assert window(lua) is None, f"no window with the auction house without lists: {data}"
             slash(lua, "show")
         w = window(lua)
-        assert w.shown and w.empty.text.startswith(empty) and (empty == "") == bool(tabs(lua)), data
-        click(w.buy)
+        assert w.shown and len(tabs(lua)) == 3, data
+        assert w.empty.text.startswith(empty or "The app has sent nothing for this tab"), (data, w.empty.text)
+        assert w.emptySyncBtn.shown == bool(empty) and not w.cols.shown, data
+        for tab in lua_to_py_list(w.tabs):
+            click(tab)
+            click(w.buy)
         for cmd in ("lists on", "lists off", "tips", "ah", "status"):
             slash(lua, cmd)
         assert char(lua)["errors"] == {} and not lua_to_py(lua.globals().shopping), data
@@ -1333,12 +1561,17 @@ def test_price_history():
     slash(lua, "price")
     w = window(lua)
     h = history_panel(lua)
-    assert w.shown and h.shown and w.historyTab.selected and w.historyTab.text == "Price history"
-    assert w.historyTab.bar.shown and "no /reload" in w.note.text and not w.body.shown
-    assert not any(t.selected for t in lua_to_py_list(w.tabs)) and not w.buy.shown and not w.empty.shown
-    assert visible(lua) == [] and account(lua)["ui"]["tab"] == "history"
+    assert w.shown and h.shown and tabs(lua) == [("Shopping", False), ("Crafting", False), ("Prices", True)]
+    assert not w.strip.shown and not w.body.shown  # no filter here: the prices use the room
+    tip = tooltip_of(lua, h.help)
+    assert len(tip) == 5 and tip[1].startswith("Line:") and "no /reload" in tip[4], tip
+    assert not w.buy.shown and not w.count.shown and not w.filterBox.shown and not w.shopOnlyBtn.shown
+    assert visible(lua) == [] and account(lua)["ui"]["tab"] == "prices"
     assert h.status.text == "type at least two letters" and h.plot.empty.text.startswith("Search for an item")
     assert h.placeholder.shown and not h.clearBtn.shown and not h.searchBtn.shown
+    # Nothing viewed yet: no empty boxes around the hint, the chart card has the whole column.
+    assert not h.headerCard.shown and not h.footCard.shown
+    whole = h.frame.height
 
     # Any case; one hit opens itself.
     type_in(lua, "PEACE")
@@ -1347,6 +1580,7 @@ def test_price_history():
     assert h.status.text == "1 items · loading 2 names from the server", h.status.text
     assert h.title.text == "|cff1eff00Peacebloom|r" and h.item.shown
     assert h.summary.text == f"Last seen {day_text(lua, 100)} at 0g 3s 60c", h.summary.text
+    assert h.headerCard.shown and h.footCard.shown and h.frame.height == whole - 58 - 36
     stats = h.change.text
     assert stats.startswith("3 scan days: lowest 3") and stats.endswith("change +27%"), stats
     plot = h.plot
@@ -1441,10 +1675,11 @@ def test_price_history():
     assert h.box.text == "" and h.placeholder.shown and not h.clearBtn.shown
 
     # A list tab brings the rows back; right-click on a row of a list opens its history.
-    click(w.tabs[3])
-    assert not h.shown and w.buy.shown
-    assert visible(lua) == [("head", "Potions", ""), ("item", "Minor Healing Potion", "", "")]
-    w.rows[2].Click(w.rows[2], "RightButton")
+    click(w.tabs[CRAFTING])
+    assert not h.shown and w.buy.shown and w.body.shown
+    w.scripts.OnMouseWheel(w, -50)
+    potion = row_of(lua, "Minor Healing Potion")
+    potion.Click(potion, "RightButton")
     assert h.shown and h.title.text.endswith("Minor Healing Potion|r")
     assert h.plot.empty.text == "Auctionator has no prices for this item." and h.change.text == ""
     assert h.plot.labels.used == 0
@@ -1455,13 +1690,25 @@ def test_price_history():
     load_addon(lua, data=app_data())
     slash(lua, "price Peacebloom")
     h = history_panel(lua)
-    assert window(lua).historyTab.selected and h.box.text == "Peacebloom" and h.title.text == "|cff1eff00Peacebloom|r"
+    assert window(lua).tabs[PRICES].selected and h.box.text == "Peacebloom" and h.title.text == "|cff1eff00Peacebloom|r"
     slash(lua, "price 1001")
     assert h.title.text.endswith("Hat of Testing|r")
     slash(lua, "ah ON")
     assert printed(lua)[-1].endswith("is on (/wtf ah on|off)")
     assert char(lua)["errors"] == {}
     print("ok test_price_history")
+
+
+def test_prices_open_with_the_item_viewed_last():
+    lua = new_runtime()
+    load_addon(lua, data=app_data())
+    slash(lua, "price Peacebloom")
+    slash(lua, "price Old Boots")
+    load_addon(lua, data=app_data())
+    slash(lua, "price")
+    h = history_panel(lua)
+    assert "Old Boots" in h.title.text and h.headerCard.shown and h.footCard.shown, h.title.text
+    print("ok test_prices_open_with_the_item_viewed_last")
 
 
 def test_price_history_categories():
@@ -1549,9 +1796,13 @@ def test_price_history_categories():
     assert [name for name, _ in rows()] == ["Old Boots", "Hat of Testing"], rows()
     load_addon(lua, data=app_data())
     slash(lua, "price")
-    assert history_panel(lua).sortBtn.text == "Price: high"
-    click(history_panel(lua).sortBtn)
-    assert history_panel(lua).sortBtn.text == "Name"
+    # Recently viewed items are not sorted: the button is off and says why until there is a search.
+    sort = history_panel(lua).sortBtn
+    assert sort.text == "Price: high" and sort.enabled is False and "order you viewed" in tooltip_of(lua, sort)[1]
+    type_in(lua, "t o")
+    assert sort.enabled is True
+    click(sort)
+    assert sort.text == "Name"
     assert char(lua)["errors"] == {}
 
     lua = new_runtime("deDE")
@@ -1569,10 +1820,10 @@ def test_price_history_without_auctionator_or_lists():
     load_addon(lua, data="nil")
     slash(lua, "show")
     w = window(lua)
-    assert w.empty.text.startswith("No lists for Tester yet") and w.historyTab.shown and tabs(lua) == []
-    click(w.historyTab)
+    assert w.empty.text.startswith("No lists for Tester yet") and w.emptyHistoryBtn.shown
+    click(w.tabs[PRICES])
     h = history_panel(lua)
-    assert h.plot.empty.text.startswith("Auctionator price data not found") and not w.empty.shown
+    assert h.plot.empty.text.startswith("Auctionator price data not found") and not w.body.shown
     type_in(lua, "peace")
     assert results(lua) == [] and h.status.text == ""
     assert char(lua)["errors"] == {}
@@ -1581,7 +1832,7 @@ def test_price_history_without_auctionator_or_lists():
     load_addon(lua, data=app_data())
     slash(lua, "price Ärger")  # nothing, but the umlaut is lowered without an error
     h = history_panel(lua)
-    assert window(lua).historyTab.text == "Preisverlauf" and h.status.text == "0 Items · lade 1 Namen vom Server", h.status.text
+    assert window(lua).tabs[PRICES].text == "Preise" and h.status.text == "0 Items · lade 1 Namen vom Server", h.status.text
     type_in(lua, "peace")
     assert h.change.text.startswith("3 Scantage: niedrigster"), h.change.text
     assert h.summary.text == f"Zuletzt gesehen am {day_text(lua, 100, '%d.%m.')} für 0g 3s 60c", h.summary.text
@@ -1593,24 +1844,35 @@ def test_lists_in_german():
     load_addon(lua, data=app_data())
     slash(lua, "show")
     w = window(lua)
-    assert w.buy.text == "Einkaufsliste suchen" and w.auto.Text.text == "Mit dem Auktionshaus öffnen"
-    assert [t.text for t in lua_to_py_list(w.tabs) if t.shown] + [w.historyTab.text] == [
-        "AH upgrades", "Writs", "Nothing to buy", "Preisverlauf"], "list titles come from the app"
-    # The magnifier of a section and the check box explain themselves on hover.
-    search = w.rows[1].search
-    search.scripts.OnEnter(search)
-    assert lua_to_py(lua.globals().GameTooltip.lines) == ["Suchen", "Sucht alle Items dieses Abschnitts im Auktionshaus. Braucht Auctionator."]
-    w.auto.scripts.OnEnter(w.auto)
-    assert lua_to_py(lua.globals().GameTooltip.lines)[1].startswith("Öffnet dieses Fenster")
-    assert w.sub.text.startswith("AH-Scan 2026-11-18, berechnet ")
+    assert w.buy.text == "Alles im AH suchen" and w.sync.text == "Abgleichen (lädt neu)"
+    assert [t[0] for t in tabs(lua)] == ["Einkaufen", "Herstellen", "Preise"]
+    assert visible(lua)[0][1] == "AH upgrades", "list titles come from the app"
+    assert tooltip_of(lua, w.rows[2].searchAH)[0] == "Im AH suchen" and w.count.text == "3 Items, 2 auf der Einkaufsliste"
+    assert [w.cols.item.text, w.cols.amount.text, w.cols.info.text, w.cols.price.text] == ["Item", "Menge", "Gewinn / Info", "Preis"]
+    # The magnifier of a section explains itself on hover.
+    assert tooltip_of(lua, w.rows[4].search) == [
+        "Suchen", "Das Auktionshaus ist geschlossen. Öffne es zuerst bei einem Auktionator.",
+        "Sucht alle Items dieses Abschnitts im Auktionshaus. Braucht Auctionator."]
+    assert w.age.label.text == "Daten 8 Min. alt"
+    assert tooltip_of(lua, w.age)[0].startswith("AH-Scan 2026-11-18, berechnet ")
+    lua.execute("clock = clock + 3 * 3600")
+    slash(lua, "show")
+    slash(lua, "show")
+    assert w.age.label.text == "Daten 3 Std. alt"
     lua.execute("advance(2)")
     assert printed(lua)[-1].endswith("2 Auctionator-Einkaufslisten aktualisiert.")
     print("ok test_lists_in_german")
 
 
-
 def test_minimap_button():
     lua = new_runtime()
+    # LibStub as in the client: a table with a __call metamethod.
+    lua.execute("""Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function() return 77 end } end,
+                                RegisterAddOnCategory = function() end,
+                                OpenToCategory = function() opened = (opened or 0) + 1 end }
+                   local broker = { NewDataObject = function(_, name, object) dataObject = object; return object end }
+                   LibStub = setmetatable({ GetLibrary = function(_, name) return name == "LibDataBroker-1.1" and broker or nil end },
+                                          { __call = function(self, ...) return self:GetLibrary(...) end })""")
     load_addon(lua, data=app_data())
     # Slash command is /wtf only; /wowmcp is removed.
     assert lua.globals().SLASH_WOWTOOLSFOREVER1 == "/wtf"
@@ -1625,7 +1887,7 @@ def test_minimap_button():
     btn.scripts.OnEnter(btn)
     tip = lua_to_py(lua.globals().GameTooltip.lines)
     assert tip[0].startswith("WoW Tools Forever"), tip
-    assert any("Left-click" in l for l in tip) and any("Right-click" in l for l in tip) and any("Shift+Right-click" in l for l in tip), tip
+    assert any("Left-click" in l for l in tip) and any("Right-click: settings" in l for l in tip) and not any("reload" in l for l in tip), tip
     btn.scripts.OnLeave(btn)
 
     # Left-click toggles the lists window.
@@ -1634,15 +1896,25 @@ def test_minimap_button():
     btn.Click(btn, "LeftButton")
     assert not window(lua).shown
 
-    # Right-click opens Price history tab.
+    # Right-click opens the settings, also with Shift: nothing here reloads the UI.
     btn.Click(btn, "RightButton")
-    assert window(lua).shown and window(lua).historyTab.selected
-
-    # Shift+Right-click triggers sync + reload.
-    lua.execute("reloaded = false; shiftDown = true")
+    lua.execute("shiftDown = true")
     btn.Click(btn, "RightButton")
     lua.execute("shiftDown = false")
-    assert lua.globals().reloaded is True
+    assert lua.globals().opened == 2 and not window(lua).shown and lua.globals().reloaded is False
+
+    # The LibDataBroker launcher and the Addon Compartment do the same.
+    broker = lua.globals().dataObject
+    assert broker.type == "launcher" and "Media\\Icon" in broker.icon
+    for press in (lambda b: broker.OnClick(None, b), lambda b: lua.globals().WoWToolsForever_OnAddonCompartmentClick(None, b)):
+        opened = lua.globals().opened
+        press("LeftButton")
+        assert window(lua).shown
+        press("LeftButton")
+        press("RightButton")
+        assert not window(lua).shown and lua.globals().opened == opened + 1
+    lua.globals().WoWToolsForever_OnAddonCompartmentEnter(None, None)
+    assert "Right-click: settings" in lua_to_py(lua.globals().GameTooltip.lines)
 
     # Dragging around the minimap updates saved angle.
     lua.execute("cursorX = 1100; cursorY = 700")  # directly east -> 0 deg
@@ -1687,7 +1959,7 @@ def test_locales():
     assert "Charakter zuletzt eingelesen" in out and "Bank: nie gescannt" in out and "ist an (/wtf auto on|off)" in out, out
     assert "Münzbeutel 284583: 1x geöffnet, Schnitt 33.50s" in out, out
     assert "lese 2 neue Items" in out and "/wtf sync - Charakter jetzt einlesen und /reload" in out, out
-    assert "/wtf show - die Listen der App" in out and "Listen der App: keine" in out, out
+    assert "/wtf - Fenster öffnen oder schließen" in out and "Listen der App: keine" in out, out
     print("ok test_locales")
 
 
@@ -1789,85 +2061,84 @@ def test_capture():
     assert manifest["addon"] == "WoWToolsForever"
     assert manifest["screenW"] == 2560 and manifest["screenH"] == 1440
     names = [s["name"] for s in manifest["shots"]]
-    assert "price-history" in names and any(n.startswith("list-") for n in names), names
+    assert names == ["list-shopping", "list-crafting", "price-history"], names
     assert all(s["ok"] is True for s in manifest["shots"])
     print("ok test_capture")
 
 
 def test_shopping_list_editing_and_sync():
-    def editable_data(hash_="e1", upg_cfg="", cons_cfg=""):
-        return f"""{{ version = 1, generated = 1763400500, hash = "{hash_}", locale = "enUS", scanDate = "2026-11-18", chars = {{
-          Tester = {{ level = 46,
-            lists = {{
-              {{ key = "upgrades", title = "AH upgrades", note = "Budget {{m:150000}}", {upg_cfg} sections = {{
-                {{ title = "Best package", rows = {{
-                  {{ id = 1001, name = "Sent Hat Name", q = 2, price = 90000, shop = true }},
-                  {{ id = 1002, name = "Staff of Waiting", q = 3, price = 12345, shop = true }} }} }},
-                {{ title = "Head", rows = {{
-                  {{ id = 1001, name = "Sent Hat Name", q = 2, price = 90000 }},
-                  {{ id = 1003, name = "Old Boots", price = 100 }} }} }} }} }},
-              {{ key = "consumables", title = "Consumables", note = "Level 46", {cons_cfg} sections = {{
-                {{ title = "Fight set", rows = {{
-                  {{ id = 13454, name = "Greater Arcane Elixir", q = 1, price = 45000, shop = true }} }} }},
-                {{ title = "Healing potions", rows = {{
-                  {{ id = 3928, name = "Superior Healing Potion", q = 1, price = 2500, shop = true }},
-                  {{ id = 1710, name = "Greater Healing Potion", q = 1, price = 900 }} }} }} }} }},
-              {{ key = "writs", title = "Writs", sections = {{
-                {{ title = "Journeyman", rows = {{
-                  {{ id = 2447, name = "Friedensblume", n = 20, price = 400, shop = true }} }} }} }} }},
-            }},
-            tips = {{}}, vendor = {{}},
-          }}
-        }} }}"""
-
     lua = new_runtime()
     load_addon(lua, data=editable_data())
     lua.execute("advance(2)")
     slash(lua, "show")
     w = window(lua)
+    def names():  # "* " in front of what is on the shopping list
+        lines = [line for line in lua_to_py_list(window(lua).rows) if line.shown]
+        return [(entry[0], ("* " if entry[0] == "item" and line.shopBar.shown else "") + entry[1])
+                for line, entry in zip(lines, visible(lua))]
 
-    # Upgrades tab: shopping checkboxes shown, quantity controls hidden, reset hidden in auto mode.
-    assert w.rows[2].shopCheck.shown and w.rows[2].shopCheck.checked
-    assert not w.rows[2].qtyPlus.shown and not w.rows[2].qtyMinus.shown
+    assert names() == [
+        ("list", "AH upgrades"), ("item", "* Hat of Testing"), ("item", "* Staff of Waiting"),
+        ("head", "Head"), ("item", "Old Boots"),
+        ("list", "Consumables"), ("item", "* Greater Arcane Elixir"), ("item", "* Superior Healing Potion"),
+        ("head", "Healing potions"), ("item", "Greater Healing Potion")], names()
+
+    # Upgrades: shopping checkboxes shown, quantity controls hidden, reset hidden in auto mode.
+    hat = row_of(lua, "Hat of Testing")
+    assert hat.shopCheck.shown and hat.shopCheck.checked and not hat.qtyPlus.shown and not hat.qtyMinus.shown
     assert not w.resetShop.shown
     # Toggle off Hat (1001) and toggle on Old Boots (1003): switches upgrades to custom mode and updates Auctionator.
-    click(w.rows[2].shopCheck)
-    click(w.rows[6].shopCheck)
+    click(hat.shopCheck)
+    click(row_of(lua, "Old Boots").shopCheck)
     assert w.resetShop.shown
     saved_upg = account(lua)["shopping"]["Tester"]["upgrades"]
     assert saved_upg["mode"] == "custom" and saved_upg["items"] == {1002: 1, 1003: 1}, saved_upg
+    assert "consumables" not in account(lua)["shopping"]["Tester"], "only the list of the row changes"
     assert lua_to_py(lua.globals().shopping)["WoW Tools Forever: AH upgrades"] == [
         '"Staff of Waiting";;', '"Old Boots";;'
     ], lua_to_py(lua.globals().shopping)
+    # The rows changed their places: on the list above, off it back in its sections.
+    assert names()[:7] == [
+        ("list", "AH upgrades"), ("item", "* Staff of Waiting"), ("item", "* Old Boots"),
+        ("head", "Best package"), ("item", "Hat of Testing"), ("head", "Head"), ("item", "Hat of Testing")], names()
 
-    # Writs tab is not editable: shopping checkboxes stay hidden.
-    click(w.tabs[3])
-    assert not w.rows[2].shopCheck.shown and not w.resetShop.shown
-
-    # Consumables tab: checkboxes and +/- quantity controls shown on active shopping rows.
-    click(w.tabs[2])
-    assert w.rows[2].shopCheck.shown and w.rows[2].shopCheck.checked
-    assert w.rows[2].qtyPlus.shown and w.rows[2].qtyMinus.shown and w.rows[2].count.text == "x1"
-    # Increase Greater Arcane Elixir qty by +1, then +5 via Shift, then add Greater Healing Potion (row 5).
-    click(w.rows[2].qtyPlus)
+    # Consumables: checkboxes and +/- quantity controls shown on active shopping rows.
+    elixir = row_of(lua, "Greater Arcane Elixir")
+    assert elixir.shopCheck.shown and elixir.shopCheck.checked
+    assert elixir.qtyPlus.shown and elixir.qtyMinus.shown and elixir.count.text == "x1"
+    # Increase Greater Arcane Elixir qty by +1, then +5 via Shift, then add Greater Healing Potion.
+    click(elixir.qtyPlus)
     lua.execute("function IsShiftKeyDown() return true end")
-    click(w.rows[2].qtyPlus)
+    click(elixir.qtyPlus)
     lua.execute("IsShiftKeyDown = nil")
-    assert w.rows[2].count.text == "x7"
-    click(w.rows[5].shopCheck)
+    assert elixir.count.text == "x7"
+    click(row_of(lua, "Greater Healing Potion").shopCheck)
     saved_cons = account(lua)["shopping"]["Tester"]["consumables"]
     assert saved_cons["mode"] == "custom" and saved_cons["items"] == {13454: 7, 3928: 1, 1710: 1}, saved_cons
+    assert account(lua)["shopping"]["Tester"]["upgrades"] == saved_upg
     assert lua_to_py(lua.globals().shopping)["WoW Tools Forever: Consumables"] == [
         '"Greater Arcane Elixir";;7', '"Superior Healing Potion";;', '"Greater Healing Potion";;'
     ], lua_to_py(lua.globals().shopping)
 
-    # Search shopping list uses live custom quantities.
-    lua.execute("AuctionHouseFrame.shown = true; searches = {}")
+    # Search all uses the live custom quantities of both lists.
+    open_ah(lua)
     click(w.buy)
     assert lua_to_py(lua.globals().searches) == [
-        ["Greater Arcane Elixir x7", "Superior Healing Potion", "Greater Healing Potion"]
+        ["Staff of Waiting", "Old Boots", "Greater Arcane Elixir x7", "Superior Healing Potion", "Greater Healing Potion"]
     ], lua_to_py(lua.globals().searches)
-    lua.execute("AuctionHouseFrame.shown = false")
+    close_ah(lua)
+
+    # Both lists are changed: "Reset list" asks which one, and only that one goes back.
+    assert tooltip_of(lua, w.resetShop)[1:3] == ["AH upgrades", "Consumables"]
+    click(w.resetShop)
+    lua.globals().pickMenu("AH upgrades")
+    shopping = account(lua)["shopping"]["Tester"]
+    assert shopping["upgrades"]["mode"] == "auto" and shopping["upgrades"]["updated"] > saved_upg["updated"], shopping
+    assert "items" not in shopping["upgrades"] and shopping["consumables"] == saved_cons and w.resetShop.shown
+
+    # Crafting is not editable: shopping checkboxes stay hidden, no reset.
+    click(w.tabs[CRAFTING])
+    assert not row_of(lua, "Peacebloom").shopCheck.shown and not w.resetShop.shown
 
     # App sends an OLDER shopConfig: addon keeps its newer local edits.
     older_ts = saved_cons["updated"] - 100
@@ -1892,6 +2163,7 @@ def test_shopping_list_editing_and_sync():
     # Reset button in-game switches back to auto with a newer timestamp (so App picks up the reset).
     slash(lua, "show")
     w = window(lua)
+    click(w.tabs[SHOPPING])
     assert w.resetShop.shown
     click(w.resetShop)
     reset_cons = account(lua)["shopping"]["Tester"]["consumables"]
@@ -1901,6 +2173,75 @@ def test_shopping_list_editing_and_sync():
         '"Greater Arcane Elixir";;', '"Superior Healing Potion";;'
     ], lua_to_py(lua.globals().shopping)
     print("ok test_shopping_list_editing_and_sync")
+
+
+def test_edits_keep_the_place():
+    """An edit moves the row to or from the top; the rows the player looks at stay under the mouse."""
+    rows = "".join(f'{{ id = {5000 + i}, name = "Filler {i}", price = {i + 1} }}, ' for i in range(40))
+    data = f"""{{ hash = "p", chars = {{ Tester = {{ lists = {{ {{ key = "consumables", title = "Consumables", sections = {{
+        {{ title = "Potions", rows = {{ {rows} }} }} }} }} }} }} }} }}"""
+    lua = new_runtime()
+    load_addon(lua, data=data)
+    slash(lua, "show")
+    w = window(lua)
+    w.slider.SetValue(w.slider, 10)
+    before = [r[1] for r in visible(lua)]
+    click(w.rows[4].shopCheck)
+    after = [r[1] for r in visible(lua)]
+    assert after[:3] == before[:3] and after[3:15] == before[4:16], (before, after)
+    # The first row on the screen is the one that goes.
+    click(w.rows[1].shopCheck)
+    assert [r[1] for r in visible(lua)][:14] == after[1:15]
+    # A quantity does not move anything.
+    w.slider.SetValue(w.slider, 1)
+    before = visible(lua)
+    click(w.rows[1].qtyPlus)
+    assert visible(lua) == before and w.rows[1].count.text == "x2"
+    print("ok test_edits_keep_the_place")
+
+
+def test_unsynced_notice():
+    """The notice is there from an edit until the next /reload, whatever mode the lists are in."""
+    lua = new_runtime()
+    load_addon(lua, data=editable_data())
+    slash(lua, "show")
+    assert not window(lua).syncNotice.shown
+    # Several edits within a second push the stamp ahead of the clock.
+    for _ in range(9):
+        click(row_of(lua, "Greater Arcane Elixir").qtyPlus)
+    w = window(lua)
+    assert w.syncNotice.shown and account(lua)["shopping"]["Tester"]["consumables"]["updated"] > lua.eval("time()")
+    for tab in (CRAFTING, PRICES):
+        click(w.tabs[tab])
+        assert w.syncNotice.shown, "it is about all lists, so it stays on every tab"
+    assert w.syncNotice.scripts.OnClick is None, "text that reloads the UI has to say so: that is the sync button"
+    assert lua.globals().reloaded is False
+    click(w.sync)
+    assert lua.globals().reloaded is True
+
+    # After the /reload the edits are on disk: no notice, although the list is still the player's own.
+    load_addon(lua, data=editable_data())
+    slash(lua, "show")
+    click(window(lua).tabs[SHOPPING])
+    w = window(lua)
+    assert not w.syncNotice.shown and w.resetShop.shown
+
+    # A reset has to reach the app too.
+    click(w.resetShop)
+    assert w.syncNotice.shown and not w.resetShop.shown
+    load_addon(lua, data=editable_data())
+    slash(lua, "show")
+    assert not window(lua).syncNotice.shown and not window(lua).resetShop.shown
+
+    # What the app sent is no edit, even with a stamp from the future.
+    future = lua.eval("time()") + 5000
+    load_addon(lua, data=editable_data("e2", upg_cfg=f'shopConfig = {{ mode = "custom", updated = {future}, items = {{ [1003] = 1 }} }},'))
+    slash(lua, "show")
+    w = window(lua)
+    assert not w.syncNotice.shown and w.resetShop.shown
+    click(row_of(lua, "Old Boots").shopCheck)
+    assert w.syncNotice.shown
+    print("ok test_unsynced_notice")
 
 
 def test_lists_filter_sync_notice_and_empty_actions():
@@ -1939,10 +2280,26 @@ def test_lists_filter_sync_notice_and_empty_actions():
         w.filterBox.scripts.OnTextChanged(w.filterBox, True)
     click(w.shopOnlyBtn)
     shop_items = [r for r in visible(lua) if r[0] == "item"]
-    assert len(shop_items) >= 1 and all(r[1].startswith("|cffffd100*|r ") for r in shop_items), shop_items
+    assert len(shop_items) >= 1 and all(line.shopBar.shown for line in lua_to_py_list(w.rows) if line.shown and not line.head.shown), shop_items
     assert not any("Old Boots" in r[1] for r in shop_items), shop_items
 
-    # Custom shopping edit triggers visible syncNotice until reset.
+    # The toggle is remembered per tab, also over a /reload.
+    click(w.tabs[CRAFTING])
+    assert any("Filler" in r[1] for r in visible(lua))
+    load_addon(lua, data=app_data())
+    slash(lua, "show")
+    w = window(lua)
+    click(w.tabs[SHOPPING])
+    assert account(lua)["ui"]["shopOnly"] == {"shopping": True} and "Old Boots" not in str(visible(lua))
+    click(w.shopOnlyBtn)
+    assert "Old Boots" in str(visible(lua)) and w.count.text == "3 items, 2 on the shopping list"
+    # Nothing on the list: the empty view says how to see the candidates.
+    click(row_of(lua, "Hat of Testing").shopCheck)
+    click(row_of(lua, "Staff of Waiting").shopCheck)
+    click(w.shopOnlyBtn)
+    assert visible(lua) == [] and "Turn off" in w.empty.text and w.shopOnlyBtn.shown
+
+    # A slot's gain keeps its slot when the row moves to the shopping list.
     lua_edit = new_runtime()
     load_addon(lua_edit, data="""{
       version = 1, generated = 1763500000, hash = "ed1", scanDate = "2026-11-18",
@@ -1950,18 +2307,16 @@ def test_lists_filter_sync_notice_and_empty_actions():
         { key = "upgrades", title = "AH upgrades", note = "Budget", editable = true, sections = {
           { title = "Head", rows = {
             { id = 1001, name = "Sent Hat Name", q = 3, price = 40000, shop = true },
-            { id = 1003, name = "Old Boots", q = 2, price = 15000 },
+            { id = 1003, name = "Old Boots", q = 2, info = "+1.0", price = 15000 },
           } },
         } },
       } } },
     }""")
     slash(lua_edit, "show")
     we = window(lua_edit)
-    assert not we.syncNotice.shown
-    click(we.rows[2].shopCheck)
-    assert we.syncNotice.shown and we.resetShop.shown
-    click(we.resetShop)
-    assert not we.syncNotice.shown and not we.resetShop.shown
+    click(row_of(lua_edit, "Old Boots").shopCheck)
+    assert ("item", "Old Boots", "Head +1.0", "1g 50s 0c") in visible(lua_edit), visible(lua_edit)
+    assert we.resetShop.shown
 
     # 2. Without app data: empty-state action buttons are shown and Open Price History works.
     lua_empty = new_runtime()
@@ -1971,7 +2326,7 @@ def test_lists_filter_sync_notice_and_empty_actions():
     assert w0.emptySyncBtn.shown and w0.emptyHistoryBtn.shown
     assert not w0.filterBox.shown and not w0.shopOnlyBtn.shown
     click(w0.emptyHistoryBtn)
-    assert w0.historyTab.bar.shown and not w0.emptySyncBtn.shown and not w0.emptyHistoryBtn.shown
+    assert w0.tabs[PRICES].bar.shown and not w0.emptySyncBtn.shown and not w0.emptyHistoryBtn.shown
     print("ok test_lists_filter_sync_notice_and_empty_actions")
 
 
@@ -1999,15 +2354,22 @@ if __name__ == "__main__":
     test_item_export()
     test_app_requests()
     test_lists_window()
+    test_slash_toggles_the_window()
+    test_saved_tab_of_older_versions()
+    test_title_bar()
+    test_settings_panel()
     test_lists_window_resize()
     test_lists_search()
     test_lists_filter_sync_notice_and_empty_actions()
     test_lists_open_with_the_auction_house()
     test_shopping_lists()
     test_shopping_list_editing_and_sync()
+    test_edits_keep_the_place()
+    test_unsynced_notice()
     test_tooltip_lines_and_vendor_hints()
     test_lists_without_or_with_bad_data()
     test_price_history()
+    test_prices_open_with_the_item_viewed_last()
     test_price_history_categories()
     test_price_history_without_auctionator_or_lists()
     test_price_history_sync()

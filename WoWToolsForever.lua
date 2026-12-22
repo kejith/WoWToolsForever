@@ -1360,7 +1360,9 @@ SlashCmdList.WOWTOOLSFOREVER = function(msg)
     cmd = cmd:lower()
     local arg = raw:lower() -- the window's commands get the text as typed (item names)
     local db = WoWToolsForever_Char
-    if cmd == "sync" then
+    if cmd == "" and ns.commands and ns.commands.show then
+        ns.commands.show() -- the window; the commands are under /wtf help
+    elseif cmd == "sync" then
         syncNow()
     elseif cmd == "items" then
         startItemRun({ full = arg == "full" })
@@ -1396,8 +1398,8 @@ SlashCmdList.WOWTOOLSFOREVER = function(msg)
     elseif ns.commands and ns.commands[cmd] then
         ns.commands[cmd](raw) -- the window and its switches, Lists.lua
     else
-        for _, key in ipairs({ "helpSync", "helpItems", "helpAuto", "helpStatus", "helpShow", "helpPrice",
-                               "helpLists", "helpTips", "helpAH", "helpMinimap", "helpCapture", "helpRecipes", "helpPayouts" }) do
+        for _, key in ipairs({ "helpShow", "helpSync", "helpItems", "helpAuto", "helpStatus", "helpPrice", "helpLists",
+                               "helpTips", "helpAH", "helpMinimap", "helpSettings", "helpCapture", "helpRecipes", "helpPayouts" }) do
             say(key)
         end
     end
