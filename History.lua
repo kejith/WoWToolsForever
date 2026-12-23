@@ -26,13 +26,26 @@ local LIST_TOP = SEARCH_H + 4 + CATEGORY_H + 4
 local GAP, GAP_V = 10, 8
 local HEADER, FOOT = 50, 28
 local AXIS = 68                     -- room for the price labels inside the chart card
-local PLOT_PAD_TOP, PLOT_PAD_BOTTOM, PLOT_PAD_RIGHT = 14, 24, 16
+local PLOT_PAD_TOP, PLOT_PAD_BOTTOM, PLOT_PAD_RIGHT = 14, 36, 16 -- below: weekdays, then dates
 local DEFAULT_W, DEFAULT_H = 740, 437 -- the panel at the window's default size
 -- These follow the size of the window (layout); the values are those of the default size.
 local resultRows, listWidth = 16, 236
 local plotW, plotH = 410, 305
 local OFFER_SHARE = 0.22            -- the offer bars use at most this share of the plot height
 local DAY = 86400
+local WEEK = 7 * DAY
+local MIN_WEEK = 12                 -- a week narrower than this gets no reset line and no shaded weekend
+
+local WEEKDAYS = {} -- short names, Sunday first
+for name in L.historyWeekdays:gmatch("%S+") do WEEKDAYS[#WEEKDAYS + 1] = name end
+-- The weekdays named below the chart, in days after the weekly reset: the first set with enough room
+-- between two names (`gap` is the smallest distance in days).
+local WEEKDAY_SETS = {
+    { gap = 1, [0] = true, [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true },
+    { gap = 2, [0] = true, [2] = true, [4] = true },
+    { gap = 3, [0] = true, [4] = true },
+    { gap = 7, [0] = true },
+}
 
 local panel
 local results, offset, selected = {}, 0, nil
@@ -161,13 +174,40 @@ local function parseSyncItem(id)
     return cached
 end
 
-local function dayTime(day)
+local function dayZero() -- when scan day 0 began
     local _, day0 = database()
     if not day0 then
         local s = syncStore()
         day0 = s and U.num(s.day0)
     end
-    return (day0 or 0) + day * DAY + DAY / 2 -- noon, so a change of daylight saving time cannot move the date
+    return day0 or 0
+end
+
+local function dayTime(day)
+    return dayZero() + day * DAY + DAY / 2 -- noon, so a change of daylight saving time cannot move the date
+end
+
+local function weekday(day) -- 0 is Sunday
+    return tonumber(date("%w", dayTime(day)))
+end
+
+-- The weekly resets of the scan days first..final, newest first: {day, at, time}; `at` is the part of the
+-- day that had passed (0-1, player's clock). The client tells only the next reset, the others are whole
+-- weeks before it. Empty when the client does not tell.
+local function weeklyResets(first, final)
+    local left = U.num(U.try(C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset))
+    if not (left and left > 0 and left <= WEEK) then return {} end
+    local now = U.num(U.try(GetServerTime)) or time()
+    local reset = math.floor((now + left) / 60 + 0.5) * 60 -- the seconds left may be off by one
+    local zero, out = dayZero(), {}
+    while true do
+        local clock = date("*t", reset)
+        local passed = clock.hour * 3600 + clock.min * 60
+        local day = math.floor((reset - passed + DAY / 2 - zero) / DAY) -- by the noon of its date, as dayTime
+        if day < first then return out end
+        if day <= final then out[#out + 1] = { day = day, at = passed / DAY, time = reset } end
+        reset = reset - WEEK
+    end
 end
 
 local function dayText(day)
@@ -543,13 +583,20 @@ local function segment(plot, x1, y1, x2, y2)
     line:SetEndPoint("BOTTOMLEFT", plot, x2, y2)
 end
 
-local function label(plot, text, point, x, y, justify)
+local function label(plot, text, point, x, y, justify, color)
     local f = plot.labels:get()
+    color = color or U.THEME.muted
+    f:SetTextColor(color[1], color[2], color[3])
     f:ClearAllPoints()
     f:SetPoint(point, plot, "BOTTOMLEFT", x, y)
     f:SetJustifyH(justify or "CENTER")
     f:SetText(text)
     return f
+end
+
+local function textWidth(plot, text) -- of a label with this text
+    plot.ruler:SetText(text)
+    return U.textWidth(plot.ruler, plot.ruler) or #text * 7
 end
 
 -- Lower and upper end of the price axis, with some room around the prices.
@@ -564,6 +611,64 @@ local function priceRange(days)
     return math.max(0, lo - pad), hi + pad
 end
 
+-- Shades the weekends and marks the weekly resets, so that a rhythm of the week shows. Returns the resets.
+local function drawWeeks(plot, first, final, slot)
+    local resets = weeklyResets(first, final)
+    if slot * 7 < MIN_WEEK then return resets end
+    for day = first, final do
+        local wday = weekday(day)
+        if wday == 6 or (wday == 0 and day == first) then
+            local length = (wday == 6 and day < final) and 2 or 1
+            box(plot, (day - first) * slot, 0, length * slot, plotH, 0.95, 0.90, 0.80, 0.055)
+        end
+    end
+    local c = U.THEME.weekReset
+    for _, reset in ipairs(resets) do
+        box(plot, (reset.day - first + reset.at) * slot, 0, 1, plotH, c[1], c[2], c[3], c[4])
+    end
+    return resets
+end
+
+-- The weekdays below the chart, as many as there is room for; the day of the reset stands out. Without a
+-- known reset they count from Monday.
+local function drawWeekdays(plot, first, final, slot, resets)
+    local T = U.THEME
+    local start = resets[1] and weekday(resets[1].day) or 1
+    local room = 0
+    for _, name in ipairs(WEEKDAYS) do room = math.max(room, textWidth(plot, name)) end
+    for _, set in ipairs(WEEKDAY_SETS) do
+        if set.gap * slot >= room + 4 then
+            for day = first, final do
+                local wday = weekday(day)
+                local after = (wday - start) % 7
+                if set[after] then
+                    local color = (after == 0 and resets[1]) and T.text or T.muted
+                    label(plot, WEEKDAYS[wday + 1], "TOP", (day - first + 0.5) * slot, -5, "CENTER", color)
+                end
+            end
+            return
+        end
+    end
+end
+
+-- The days dated below the chart: the first, the last and the days of the weekly resets between them as far
+-- as there is room, else one in the middle.
+local function datedDays(plot, first, final, slot, resets)
+    local dated = { first }
+    if final == first then return dated end
+    dated[2] = final
+    local room = math.max(textWidth(plot, dayText(first)), textWidth(plot, dayText(final))) + 10
+    local left, right = first, final
+    for _, reset in ipairs(resets) do -- newest first
+        if (right - reset.day) * slot >= room and (reset.day - left) * slot >= room then
+            dated[#dated + 1] = reset.day
+            right = reset.day
+        end
+    end
+    if #dated == 2 and final - first >= 4 then dated[3] = math.floor((first + final) / 2) end
+    return dated
+end
+
 local function draw(id)
     local plot = panel.plot
     plot.textures:reset()
@@ -571,7 +676,7 @@ local function draw(id)
     plot.labels:reset()
     plot.marker:Hide()
     plot.hoverDot:Hide()
-    plot.days = nil
+    plot.days, plot.resets = nil, nil
     local days, last = history(id)
     if #days == 0 then
         plot.empty:SetText(L.historyNoPrices)
@@ -588,17 +693,14 @@ local function draw(id)
     local lo, hi = priceRange(days)
     local function y(price) return (price - lo) / (hi - lo) * plotH end
 
-    -- Subtle warm grid: four price steps on the left and dated vertical guides.
+    -- Subtle warm grid: four price steps on the left, the weeks, and vertical guides at the ends.
     for i = 0, 3 do
         local price = lo + (hi - lo) * i / 3
         hline(plot, y(price), 0.95, 0.90, 0.80, i == 0 and 0.22 or 0.06)
         label(plot, shortCoins(price), "RIGHT", -8, y(price), "RIGHT")
     end
-    local middle = math.floor((first + final) / 2)
-    local dated = { first }
-    if final > first then dated[#dated + 1] = final end
-    if final - first >= 4 then dated[#dated + 1] = middle end
-    for _, day in ipairs(dated) do box(plot, x(day), 0, 1, plotH, 0.95, 0.90, 0.80, 0.045) end
+    local resets = drawWeeks(plot, first, final, slot)
+    for _, day in ipairs({ first, final }) do box(plot, x(day), 0, 1, plotH, 0.95, 0.90, 0.80, 0.045) end
 
     -- Offers as crisp steel-blue bars with a bright top cap, daily min-max range as a soft gold band,
     -- and the lowest price as a gold line with 5x5 nodes.
@@ -621,10 +723,13 @@ local function draw(id)
         previous = d
     end
 
-    -- Dates below: first, last and one in the middle if there is room.
-    for _, day in ipairs(dated) do label(plot, dayText(day), "TOP", x(day), -6) end
+    -- Below: the weekdays, then the dates.
+    drawWeekdays(plot, first, final, slot, resets)
+    for _, day in ipairs(datedDays(plot, first, final, slot, resets)) do
+        label(plot, dayText(day), "TOP", x(day), -19)
+    end
 
-    plot.days, plot.first, plot.slot, plot.y = days, first, slot, y
+    plot.days, plot.resets, plot.first, plot.slot, plot.y = days, resets, first, slot, y
     return days, last
 end
 
@@ -658,13 +763,20 @@ local function hover(plot)
     plot.hoverDot:SetPoint("BOTTOMLEFT", plot, "BOTTOMLEFT", px - 3.5, plot.y(found.low) - 3.5)
     plot.hoverDot:Show()
     GameTooltip:SetOwner(plot, "ANCHOR_RIGHT")
-    GameTooltip:SetText(date(L.historyDate, dayTime(found.day)))
+    local wday = weekday(found.day) + 1
+    local dayName = type(CALENDAR_WEEKDAY_NAMES) == "table" and U.str(CALENDAR_WEEKDAY_NAMES[wday]) or WEEKDAYS[wday]
+    GameTooltip:SetText(dayName .. ", " .. date(L.historyDate, dayTime(found.day)))
     GameTooltip:AddDoubleLine(L.historyLowest, U.coins(found.low), 1, 0.82, 0, 1, 1, 1)
     if found.high > found.low then
         GameTooltip:AddDoubleLine(L.historyHighest, U.coins(found.high), 1, 0.82, 0, 1, 1, 1)
     end
     if found.offers then
         GameTooltip:AddDoubleLine(L.historyOffers, tostring(found.offers), 1, 0.82, 0, 1, 1, 1)
+    end
+    for _, reset in ipairs(plot.resets) do
+        if reset.day == found.day then
+            GameTooltip:AddDoubleLine(L.historyReset, date("%H:%M", reset.time), 1, 0.82, 0, 1, 1, 1)
+        end
     end
     GameTooltip:Show()
 end
@@ -1185,10 +1297,10 @@ local function build(parent, content)
         return line
     end)
     plot.labels = pool(function()
-        local f = plot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        f:SetTextColor(T.muted[1], T.muted[2], T.muted[3])
-        return f
+        return plot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     end)
+    plot.ruler = plot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall") -- measures labels, never shown
+    plot.ruler:Hide()
     plot.marker = plot:CreateTexture(nil, "OVERLAY")
     plot.marker:SetColorTexture(1, 0.85, 0.35, 0.55)
     plot.marker:Hide()
@@ -1235,7 +1347,8 @@ local function build(parent, content)
     help:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
         GameTooltip:SetText(L.priceHistory)
-        for _, text in ipairs({ L.historyLegendLine, L.historyLegendBand, L.historyLegendBars, L.historyNote }) do
+        for _, text in ipairs({ L.historyLegendLine, L.historyLegendBand, L.historyLegendBars, L.historyLegendReset,
+                                L.historyLegendWeekend, L.historyNote }) do
             GameTooltip:AddLine(text, 1, 1, 1, true)
         end
         GameTooltip:Show()

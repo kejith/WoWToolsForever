@@ -48,6 +48,7 @@ local THEME = {
     thumb         = { 0.360, 0.275, 0.157, 0.85 }, -- scrollbar thumb
     thumbHover    = { 0.604, 0.471, 0.251, 0.95 }, -- scrollbar thumb hover
     iconFrame     = { 0.200, 0.160, 0.118, 1.00 }, -- default 1px icon frame
+    weekReset     = { 1.000, 0.561, 0.439, 0.55 }, -- weekly reset line in the price chart (#ff8f70)
 }
 
 local function textWidth(widget, fs)

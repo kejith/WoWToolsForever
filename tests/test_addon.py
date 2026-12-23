@@ -1246,10 +1246,10 @@ def test_lists_window_resize():
     h = history_panel(lua)
     assert h.list.width == 286 and h.rows[1].width == 286 - 14 and len(lua_to_py_list(h.rows)) == 22
     assert h.frame.width == 940 - 296 and h.frame.height == 585 - 94
-    assert h.plot.width == (940 - 296) - 68 - 16 and h.plot.height == (585 - 94) - 38
+    assert h.plot.width == (940 - 296) - 68 - 16 and h.plot.height == (585 - 94) - 50
     assert h.plot.lines.used == 2 and h.plot.textures["items"][1].width == h.plot.width
     resize(w, 760, 534)
-    assert h.plot.width == (740 - 246) - 68 - 16 and h.plot.height == (417 - 94) - 38
+    assert h.plot.width == (740 - 246) - 68 - 16 and h.plot.height == (417 - 94) - 50
     assert len([line for line in lua_to_py_list(h.rows) if line.shown]) <= 15
     resize(w, 960, 702)
 
@@ -1564,7 +1564,7 @@ def test_price_history():
     assert w.shown and h.shown and tabs(lua) == [("Shopping", False), ("Crafting", False), ("Prices", True)]
     assert not w.strip.shown and not w.body.shown  # no filter here: the prices use the room
     tip = tooltip_of(lua, h.help)
-    assert len(tip) == 5 and tip[1].startswith("Line:") and "no /reload" in tip[4], tip
+    assert len(tip) == 7 and tip[1].startswith("Line:") and "weekly reset" in tip[4] and "no /reload" in tip[6], tip
     assert not w.buy.shown and not w.count.shown and not w.filterBox.shown and not w.shopOnlyBtn.shown
     assert visible(lua) == [] and account(lua)["ui"]["tab"] == "prices"
     assert h.status.text == "type at least two letters" and h.plot.empty.text.startswith("Search for an item")
@@ -1587,8 +1587,10 @@ def test_price_history():
     assert not plot.empty.shown and len(lua_to_py_list(plot.days)) == 3
     assert plot.lines.used == 2, "a line between each two scan days"
     labels = [plot.labels["items"][i].text for i in range(1, plot.labels.used + 1)]
-    # Four prices on the axis, then the first, the last and the middle date.
-    assert labels[4:] == [day_text(lua, 95), day_text(lua, 100), day_text(lua, 97)], labels
+    # Four prices on the axis, the weekdays, then the first, the last and (without a reset) the middle date.
+    names = "Su Mo Tu We Th Fr Sa".split()
+    assert labels[4:10] == [names[int(day_text(lua, day, "%w"))] for day in range(95, 101)], labels
+    assert labels[10:] == [day_text(lua, 95), day_text(lua, 100), day_text(lua, 97)], labels
     assert "|cffffd700g|r" not in "".join(labels[:4]) and "|cffc7c7cfs|r" in labels[3], labels
 
     # The mouse over day 97: lowest and highest minimum price and the offers of that day.
@@ -1597,6 +1599,7 @@ def test_price_history():
     plot.scripts.OnEnter(plot)
     plot.scripts.OnUpdate(plot)
     tip = lua_to_py(lua.globals().GameTooltip.lines)
+    assert tip[0] == names[int(day_text(lua, 97, "%w"))] + ", " + day_text(lua, 97, "%Y-%m-%d"), tip
     assert tip[1:] == ["Lowest price: 0g 3s 50c", "Highest minimum price: 0g 4s 20c", "Offers: 12"], tip
     assert plot.marker.shown and plot.hoverDot.shown
     plot.scripts.OnLeave(plot)
@@ -1697,6 +1700,69 @@ def test_price_history():
     assert printed(lua)[-1].endswith("is on (/wtf ah on|off)")
     assert char(lua)["errors"] == {}
     print("ok test_price_history")
+
+
+def test_price_history_weeks():
+    """The rhythm of the week: reset lines, shaded weekends and as many weekday names as there is room for."""
+    def chart(days, locale="enUS", reset=True):
+        # Day 100 is Wednesday 2025-11-19, scanned at 18:00; the reset is on Wednesdays at 05:00.
+        lua = new_runtime(locale)
+        lua.execute(f"""
+            clock, now = os.time({{ year = 2025, month = 11, day = 19, hour = 18 }}), 0
+            Auctionator.Constants.SCAN_DAY_0 = os.time({{ year = 2025, month = 11, day = 19 - 100, hour = 0, isdst = false }})
+            local h, l = {{}}, {{}}
+            for day = 101 - {days}, 100 do h[tostring(day)], l[tostring(day)] = 400, 300 end
+            Auctionator.Database.db["2447"] = {{ m = 300, h = h, l = l }}
+            CALENDAR_WEEKDAY_NAMES = {{ "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }}
+            C_DateAndTime = {{ GetSecondsUntilWeeklyReset = function()
+              return {"os.time({ year = 2025, month = 11, day = 26, hour = 5 }) - time() - 1" if reset else "nil"}
+            end }}""")
+        load_addon(lua, data=app_data())
+        slash(lua, "price Peacebloom")
+        assert char(lua)["errors"] == {}
+        plot = history_panel(lua).plot
+        used = lambda pool: [pool["items"][i] for i in range(1, pool.used + 1)]
+        labels = [(w.text, w.points[1][4]) for w in used(plot.labels)][4:]
+        full = [t for t in used(plot.textures) if t.height == plot.height]
+        slot = plot.width / days
+        shaded = [(round(t.points[1][4] / slot, 2), round(t.width / slot, 2)) for t in full if t.width > 1]
+        lines = [round(t.points[1][4] / slot, 2) for t in full if t.width == 1]
+        weekdays = [(text, round(x / slot - 0.5)) for text, x in labels if len(text) == 2]
+        dates = [text for text, x in labels if len(text) > 2]
+        return lua, plot, shaded, lines, weekdays, dates
+
+    # Two weeks, Thursday to Wednesday: every day has its name, both resets a line at 05:00 of their Wednesday.
+    lua, plot, shaded, lines, weekdays, dates = chart(14)
+    assert shaded == [(2, 2), (9, 2)], shaded
+    at = 5 / 24
+    assert lines[:2] == [round(13 + at, 2), round(6 + at, 2)] and len(lines) == 4, lines  # and the guides at both ends
+    assert [name for name, _ in weekdays] == "Th Fr Sa Su Mo Tu We".split() * 2, weekdays
+    assert dates == ["11/06", "11/19", "11/12"], dates
+    # Hovering a reset day names it and tells when the reset was.
+    plot.GetLeft = lua.eval("function() return 0 end")
+    for day, reset in ((6, True), (7, False)):
+        lua.execute(f"cursorX = {(day + 0.5) * plot.width / 14}")
+        plot.scripts.OnEnter(plot)
+        plot.scripts.OnUpdate(plot)
+        tip = lua_to_py(lua.globals().GameTooltip.lines)
+        assert tip[0] == ("Wednesday, 2025-11-12" if reset else "Thursday, 2025-11-13"), tip
+        assert ("Weekly reset: 05:00" in tip) == reset, tip
+
+    # A chart that starts on a Sunday or ends on a Saturday shades the half weekend.
+    assert chart(11)[2] == [(0, 1), (6, 2)]
+
+    # Less room per day: fewer names, never without the day of the reset; German names in German.
+    _, _, _, lines, weekdays, dates = chart(46, "deDE")
+    assert len(lines) == 7 + 2 and {name for name, _ in weekdays} == {"Mi", "Fr", "So"}, weekdays
+    assert dates[0] == "05.10." and dates[1] == "19.11." and "12.11." in dates[2:], dates
+    assert {name for name, _ in chart(70)[4]} == {"We", "Su"}
+    assert {name for name, _ in chart(100)[4]} == {"We"}
+
+    # A client that does not tell the reset: no lines, the names count from Monday, one date in the middle.
+    _, _, shaded, lines, weekdays, dates = chart(46, reset=False)
+    assert len(shaded) == 7 and len(lines) == 2 and {name for name, _ in weekdays} == {"Mo", "We", "Fr"}, (shaded, weekdays)
+    assert len(dates) == 3
+    print("ok test_price_history_weeks")
 
 
 def test_prices_open_with_the_item_viewed_last():
@@ -2369,6 +2435,7 @@ if __name__ == "__main__":
     test_tooltip_lines_and_vendor_hints()
     test_lists_without_or_with_bad_data()
     test_price_history()
+    test_price_history_weeks()
     test_prices_open_with_the_item_viewed_last()
     test_price_history_categories()
     test_price_history_without_auctionator_or_lists()
