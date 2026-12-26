@@ -4,6 +4,8 @@ All notable changes to WoW Tools Forever will be documented in this file.
 
 ## [Unreleased]
 
+- Read only what changed: picking up an item, a kill or a new zone no longer makes the addon read the whole character (every item tooltip, all spells, all talents) again. Login, a level up and `/wtf sync` still read everything, and the exported data is the same.
+
 ## [2.9.0] - 2026-12-24
 
 - Show the week in the price history graph, so weekly trends stand out: a line at every weekly reset, shaded weekends and the weekdays below the graph (fewer names when the days get narrow). The dates below are now those of the resets, and the tooltip of a day names its weekday and the time of the reset.

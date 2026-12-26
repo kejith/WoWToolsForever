@@ -794,6 +794,136 @@ def test_combat_and_bank():
     print("ok test_combat_and_bank")
 
 
+SECTIONS = ["character", "currencies", "equipment", "bags", "quests", "completedQuests", "reputation", "skills",
+            "talents", "spellbook"]
+
+
+def reread(lua, event, wait=3):
+    """Fires the event and tells which sections were read again after it (a read makes a new table)."""
+    before = {key: lua.globals().WoWToolsForever_Char[key] for key in SECTIONS}
+    lua.execute(f"fire({event}); advance({wait})")
+    same = lua.eval("rawequal")
+    return {key for key in SECTIONS if not same(before[key], lua.globals().WoWToolsForever_Char[key])}
+
+
+def test_refresh_reads_what_changed():
+    lua = new_runtime()
+    load_addon(lua)
+    always = {"character", "currencies"}
+    # Texts asked for the first time may come late: those sections are read a second time, then no more.
+    assert reread(lua, "'PLAYER_MONEY'") == always | {"equipment", "bags", "talents", "spellbook"}
+    for event, sections in {
+        "'PLAYER_MONEY'": set(),
+        "'PLAYER_XP_UPDATE', 'player'": set(),
+        "'ZONE_CHANGED'": set(),
+        "'ZONE_CHANGED_NEW_AREA'": set(),
+        "'PLAYER_GUILD_UPDATE', 'player'": set(),
+        "'UPDATE_SHAPESHIFT_FORM'": set(),
+        "'BAG_UPDATE_DELAYED'": {"bags"},
+        "'PLAYER_EQUIPMENT_CHANGED', 1, false": {"equipment", "bags", "skills"},
+        "'UNIT_INVENTORY_CHANGED', 'player'": {"equipment"},
+        "'UPDATE_INVENTORY_DURABILITY'": {"equipment"},
+        "'QUEST_LOG_UPDATE'": {"quests", "completedQuests"},
+        "'QUEST_TURNED_IN', 11, 0, 0": {"quests", "completedQuests"},
+        "'UPDATE_FACTION'": {"reputation"},
+        "'SKILL_LINES_CHANGED'": {"skills"},
+        "'SPELLS_CHANGED'": {"spellbook", "skills"},
+        "'LEARNED_SPELL_IN_SKILL_LINE', 686, 1, false": {"spellbook", "skills", "equipment", "bags"},
+        "'TRAIT_CONFIG_UPDATED', 7": {"talents", "spellbook"},
+        "'TRAIT_TREE_CURRENCY_INFO_UPDATED', 900": {"talents"},
+        "'ACTIVE_COMBAT_CONFIG_CHANGED', 7": {"talents", "spellbook"},
+        "'CURRENCY_DISPLAY_UPDATE', 3402, 7, 1": {"talents"},
+        "'PLAYER_LEVEL_UP', 47": set(SECTIONS),
+        "'PLAYER_ENTERING_WORLD', false, false": set(SECTIONS),
+        "'BANKFRAME_OPENED'": {"bags"},
+    }.items():
+        assert reread(lua, event) == always | sections, event
+    lua.execute("fire('BANKFRAME_CLOSED')")
+    # Somebody else's gear is none of our business.
+    assert reread(lua, "'UNIT_INVENTORY_CHANGED', 'party1'") == set()
+    # Auras only touch the character, some seconds later.
+    assert reread(lua, "'UNIT_AURA', 'player'", 25) == {"character"}
+    # Events of one burst add up, also over a fight.
+    lua.execute("combat = true; fire('QUEST_LOG_UPDATE'); fire('SKILL_LINES_CHANGED')")
+    assert reread(lua, "'PLAYER_MONEY'") == set()
+    lua.execute("combat = false")
+    assert reread(lua, "'PLAYER_REGEN_ENABLED'") == always | {"quests", "completedQuests", "skills"}
+    # The cast times of the spellbook belong to the spell haste next to them.
+    lua.execute("function UnitSpellHaste() return 5 end")
+    assert reread(lua, "'PLAYER_MONEY'") == always | {"spellbook"}
+    assert reread(lua, "'PLAYER_MONEY'") == always
+    # An item the client has not loaded, and a section that failed, are tried again with the next refresh.
+    lua.execute("containers[0].slots[5] = { 1002, 1 }")
+    assert reread(lua, "'BAG_UPDATE_DELAYED'") == always | {"bags"}
+    assert reread(lua, "'PLAYER_MONEY'") == always | {"bags"}
+    lua.execute("items[1002].loaded = true")
+    reread(lua, "'PLAYER_MONEY'")
+    assert char(lua)["bags"][0]["items"][-1]["quality"] == 2
+    assert reread(lua, "'PLAYER_MONEY'") == always
+    lua.execute("questInfo = C_QuestLog.GetInfo; C_QuestLog.GetInfo = function() error('boom') end")
+    assert "quests" not in reread(lua, "'QUEST_LOG_UPDATE'") and "boom" in char(lua)["errors"]["quests"]
+    lua.execute("C_QuestLog.GetInfo = questInfo")
+    assert "quests" in reread(lua, "'PLAYER_MONEY'") and char(lua)["errors"] == {}
+    print("ok test_refresh_reads_what_changed")
+
+
+def test_partial_refreshes_equal_a_full_snapshot():
+    lua = new_runtime()
+    load_addon(lua)
+    before = char(lua)
+    # The addon writes nothing at logout, so what the last events left is what lands on the disk.
+    lua.execute("""
+        money = 77777; fire("PLAYER_MONEY")
+        function UnitXP() return 555 end
+        fire("PLAYER_XP_UPDATE", "player"); advance(3)
+        function GetRealZoneText() return "Durotar" end
+        function GetSubZoneText() return "Razor Hill" end
+        fire("ZONE_CHANGED"); advance(3)
+        containers[0].slots[7] = { 1001, 1 }; fire("BAG_UPDATE_DELAYED"); advance(3)
+        function GetInventoryItemDurability() return 12, 40 end
+        fire("UPDATE_INVENTORY_DURABILITY"); advance(3)
+        C_QuestLog.IsComplete = function() return true end
+        C_QuestLog.GetAllCompletedQuestIDs = function() return { 5, 3, 11 } end
+        fire("QUEST_TURNED_IN", 11, 0, 0); fire("QUEST_LOG_UPDATE"); advance(3)
+        local faction = C_Reputation.GetFactionDataByIndex
+        C_Reputation.GetFactionDataByIndex = function(i)
+          local d = faction(i)
+          if not d.isHeader then d.currentStanding = 4250 end
+          return d
+        end
+        fire("UPDATE_FACTION"); advance(3)
+        function GetProfessionInfo() return "Alchemy", 0, 151, 225, 0, 0, 171, 0 end
+        fire("SKILL_LINES_CHANGED"); advance(3)
+        local node = C_Traits.GetNodeInfo
+        C_Traits.GetNodeInfo = function(config, id)
+          local n = node(config, id)
+          n.activeRank = 4
+          return n
+        end
+        fire("TRAIT_CONFIG_UPDATED", 7); advance(3)
+        favor = 12; fire("CURRENCY_DISPLAY_UPDATE", 3402, 12, 5); advance(3)
+        function UnitLevel() return 47 end
+        C_Spell.GetSpellDescription = function() return "Converts 400 health into 400 mana." end
+        fire("PLAYER_LEVEL_UP", 47); advance(3)
+        fire("PLAYER_LOGOUT")""")
+    partial = char(lua)
+    lua.eval("SlashCmdList.WOWTOOLSFOREVER")("sync")
+    full = char(lua)
+    assert lua.globals().reloaded
+    for c in (partial, full):  # when it was read, not what
+        c.pop("updated")
+        c["spellbook"].pop("updated")
+        c["character"].pop("statsUpdated")
+    assert partial == full
+    for key in SECTIONS:
+        assert full[key] != before[key], f"{key} did not change, so the test proves nothing"
+    # A sync reads everything, whether an event announced the change or not.
+    lua.execute("function GetProfessionInfo() return 'Alchemy', 0, 160, 225, 0, 0, 171, 0 end")
+    lua.eval("SlashCmdList.WOWTOOLSFOREVER")("sync")
+    assert char(lua)["skills"]["professions"][0]["rank"] == 160
+    print("ok test_partial_refreshes_equal_a_full_snapshot")
+
+
 def test_payouts():
     lua = new_runtime()
     lua.execute("counts[284583] = 1; counts[248766] = 2")
@@ -2415,6 +2545,8 @@ if __name__ == "__main__":
     test_physical_and_pet_stats()
     test_stats_in_an_instance()
     test_combat_and_bank()
+    test_refresh_reads_what_changed()
+    test_partial_refreshes_equal_a_full_snapshot()
     test_payouts()
     test_recipes_and_vendor()
     test_item_export()

@@ -85,9 +85,23 @@ local function tooltipLines(data, first)
     return lines, colors
 end
 
+-- Set while a section is read when it has to be read once more with the next refresh, whatever triggers
+-- that: the client loads items and spell texts on demand, so what was asked for the first time may still
+-- be empty or incomplete.
+local unfinished = false
+local textRead = {}
+
+local function readTwice(section, id)
+    local key = section .. ":" .. tostring(id)
+    if not textRead[key] then
+        textRead[key], unfinished = true, true
+    end
+end
+
 local function itemRecord(link, itemID, count)
     local name, _, quality, itemLevel, reqLevel, itemType, itemSubType, _, equipLoc, _, _, classID, subclassID,
         bindType = try(C_Item.GetItemInfo, link or itemID)
+    if not name then unfinished = true end
     return {
         id = itemID,
         link = link,
@@ -378,6 +392,7 @@ local function collectEquipment()
             if num(cur) and num(max) then rec.durability = { cur, max } end
             rec.stats = copyPlain(try(C_Item.GetItemStats, link))
             rec.tooltip, rec.tipColors = tooltipLines(try(C_TooltipInfo.GetInventoryItem, "player", slot))
+            if str(link) then readTwice("equipment", link) end
             items[#items + 1] = rec
         end
     end
@@ -421,6 +436,7 @@ local function scanContainer(bag)
             -- the app can rate what the character already owns (the link has the random suffix; the
             -- item export only knows auction house items by their ID).
             if isEquippable(info.itemID) then
+                if str(info.hyperlink) then readTwice("bags", info.hyperlink) end
                 rec.stats = str(info.hyperlink) and copyPlain(try(C_Item.GetItemStats, info.hyperlink)) or nil
                 rec.tooltip, rec.tipColors = tooltipLines(try(C_TooltipInfo.GetBagItem, bag, slot))
                 if (not rec.tooltip or #rec.tooltip == 0) and str(info.hyperlink) then
@@ -645,6 +661,7 @@ local function exportTree(configID, treeID)
             -- Since 1.12: what the talent does at the learned rank. `tip` is the talent tooltip for
             -- that rank, `text` the description of the talent's spell (one spell serves every rank,
             -- so its numbers are not always the learned rank's).
+            if spellID then readTwice("talents", spellID .. "/" .. rank) end
             local tip = entryID and tooltipLines(try(C_TooltipInfo.GetTraitEntry, entryID, rank), 1)
             tree.talents[#tree.talents + 1] = {
                 name = name,
@@ -941,13 +958,14 @@ local function collectSpellbook()
                 local item = try(book.GetSpellBookItemInfo, slot, bank)
                 -- Only learned spells: future (level-gated) spells, flyouts and pet actions are skipped.
                 if item and item.spellID and item.itemType == spellType then
+                    readTwice("spellbook", item.spellID)
                     local cost, costType = spellCost(item.spellID)
                     local info = try(C_Spell.GetSpellInfo, item.spellID)
                     local cooldown = num(try(GetSpellBaseCooldown, item.spellID))
                     spells[item.spellID] = {
                         name = str(item.name),
                         -- "Rank 4" in the client's language; may still be empty right after
-                        -- loading (SPELL_TEXT_UPDATE), the next snapshot fills it.
+                        -- loading (SPELL_TEXT_UPDATE), the second read fills it (readTwice).
                         rank = str(item.subName),
                         text = str(try(C_Spell.GetSpellDescription, item.spellID)),
                         passive = item.isPassive and true or nil,
@@ -972,28 +990,49 @@ end
 -- Snapshot scheduling
 ---------------------------------------------------------------------------------------------------
 
+-- In the order they are read. The character comes first: its spell haste decides about the spellbook.
 local SECTIONS = {
-    character = collectCharacter,
-    equipment = collectEquipment,
-    bags = collectBags,
-    quests = collectQuests,
-    completedQuests = collectCompletedQuests,
-    reputation = collectReputation,
-    skills = collectSkills,
-    talents = collectTalents,
-    spellbook = collectSpellbook,
-    currencies = collectCurrencies,
+    { key = "character", collect = collectCharacter },
+    { key = "currencies", collect = collectCurrencies },
+    { key = "equipment", collect = collectEquipment },
+    { key = "bags", collect = collectBags },
+    { key = "quests", collect = collectQuests },
+    { key = "completedQuests", collect = collectCompletedQuests },
+    { key = "reputation", collect = collectReputation },
+    { key = "skills", collect = collectSkills },
+    { key = "talents", collect = collectTalents },
+    { key = "spellbook", collect = collectSpellbook },
 }
 
--- A failing section keeps its previous data and records the error for the server to report.
-local function snapshot()
+-- Sections to read with the next refresh.
+local stale = {}
+local bookHaste -- the spell haste the cast times of the spellbook were read with
+
+-- The cast times in the spellbook include the haste of the character section: the app compares the two.
+local function storeCharacter(db, character)
+    db.character, db.errors.character = character, nil
+    if character.stats.spellHaste ~= bookHaste then stale.spellbook = true end
+end
+
+-- Reads the stale sections. One that fails keeps its previous data and records the error for the server
+-- to report; it stays stale, like one that is unfinished, so the next refresh tries it again.
+local function refresh()
     local db = WoWToolsForever_Char
-    for key, collect in pairs(SECTIONS) do
-        local ok, result = pcall(collect)
-        if ok and result ~= nil then
-            db[key], db.errors[key] = result, nil
-        else
-            db.errors[key] = ok and "no data returned" or tostring(result)
+    for _, section in ipairs(SECTIONS) do
+        local key = section.key
+        if stale[key] then
+            stale[key], unfinished = nil, false
+            local ok, result = pcall(section.collect)
+            if not ok or result == nil then
+                db.errors[key] = ok and "no data returned" or tostring(result)
+                unfinished = true
+            elseif key == "character" then
+                storeCharacter(db, result)
+            else
+                db[key], db.errors[key] = result, nil
+                if key == "spellbook" then bookHaste = db.character and db.character.stats.spellHaste end
+            end
+            if unfinished then stale[key] = true end
         end
     end
     if bankOpen then pcall(scanBank) end
@@ -1003,6 +1042,16 @@ local function snapshot()
     -- The locale tells readers which language names, tooltips and spell texts are in.
     db.client = { version = version, build = tonumber(build), interface = interface, locale = GetLocale() }
     db.addon = { version = ADDON_VERSION }
+end
+
+local function markAll()
+    for _, section in ipairs(SECTIONS) do stale[section.key] = true end
+end
+
+-- Everything at once, for a sync.
+local function snapshot()
+    markAll()
+    refresh()
 end
 
 local pending, dirty = false, false
@@ -1016,12 +1065,12 @@ local function runPending()
     -- Combat makes many values secret; PLAYER_REGEN_ENABLED re-requests the snapshot.
     if inCombat() then return end
     dirty = false
-    snapshot()
+    refresh()
 end
 
 -- Buffs and stats change far more often than anything else and the file is only written on /reload or logout:
 -- a light refresh re-reads just the character section (stats, buffs, pet, weapon enchants) every LIGHT_SECONDS
--- instead of a full snapshot per aura change.
+-- instead of a refresh per aura change.
 local LIGHT_SECONDS = 20
 local lightPending = false
 
@@ -1031,7 +1080,7 @@ local function runLight()
     local db = WoWToolsForever_Char
     local ok, result = pcall(collectCharacter)
     if ok and result ~= nil then
-        db.character, db.errors.character = result, nil
+        storeCharacter(db, result)
         db.updated = time()
     end
 end
@@ -1042,7 +1091,15 @@ local function requestLight()
     C_Timer.After(LIGHT_SECONDS, runLight)
 end
 
-local function requestSnapshot()
+-- `sections` are the keys an event affects, or "all". The character and the currencies are cheap and
+-- depend on nearly everything, so every refresh reads them.
+local function requestRefresh(sections)
+    if sections == "all" then
+        markAll()
+    else
+        stale.character, stale.currencies = true, true
+        for _, key in ipairs(sections) do stale[key] = true end
+    end
     dirty = true
     if not pending then
         pending = true
@@ -1249,22 +1306,39 @@ local function register(event)
     pcall(frame.RegisterEvent, frame, event)
 end
 
-local SNAPSHOT_EVENTS = {
-    "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "QUEST_LOG_UPDATE",
-    "UPDATE_FACTION", "SKILL_LINES_CHANGED", "TRAIT_CONFIG_UPDATED", "PLAYER_MONEY", "PLAYER_LEVEL_UP",
-    "PLAYER_XP_UPDATE", "ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA", "PLAYER_GUILD_UPDATE",
-    "UPDATE_SHAPESHIFT_FORM",
+-- Which sections an event affects, besides the character and the currencies. The level goes into nearly
+-- everything: item tooltips, rewards of quests, skill caps, spells.
+local REFRESH_EVENTS = {
+    PLAYER_ENTERING_WORLD = "all",
+    PLAYER_LEVEL_UP = "all",
+    BAG_UPDATE_DELAYED = { "bags" },
+    PLAYER_EQUIPMENT_CHANGED = { "equipment", "bags", "skills" },
+    UNIT_INVENTORY_CHANGED = { "equipment" }, -- enchants on equipped gear
+    UPDATE_INVENTORY_DURABILITY = { "equipment" },
+    QUEST_LOG_UPDATE = { "quests", "completedQuests" },
+    QUEST_TURNED_IN = { "quests", "completedQuests" },
+    UPDATE_FACTION = { "reputation" },
+    SKILL_LINES_CHANGED = { "skills" },
+    SPELLS_CHANGED = { "spellbook", "skills" },
+    -- A weapon or armor skill turns the requirement in item tooltips from red to white.
+    LEARNED_SPELL_IN_SKILL_LINE = { "spellbook", "skills", "equipment", "bags" },
+    TRAIT_CONFIG_UPDATED = { "talents", "spellbook" },
+    TRAIT_TREE_CURRENCY_INFO_UPDATED = { "talents" },
+    ACTIVE_COMBAT_CONFIG_CHANGED = { "talents", "spellbook" },
+    ACTIVE_PLAYER_SPECIALIZATION_CHANGED = { "talents", "spellbook" },
+    CURRENCY_DISPLAY_UPDATE = { "talents" }, -- points for the legacy trees
+    PLAYER_MONEY = {},
+    PLAYER_XP_UPDATE = {},
+    ZONE_CHANGED = {},
+    ZONE_CHANGED_NEW_AREA = {},
+    PLAYER_GUILD_UPDATE = {},
+    UPDATE_SHAPESHIFT_FORM = {},
 }
-local SNAPSHOT_EVENT = {}
-for _, event in ipairs(SNAPSHOT_EVENTS) do
-    SNAPSHOT_EVENT[event] = true
-    register(event)
-end
+for event in pairs(REFRESH_EVENTS) do register(event) end
 for _, event in ipairs({ "ADDON_LOADED", "PLAYER_REGEN_ENABLED", "AUCTION_HOUSE_CLOSED",
                          "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED",
                          "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "MERCHANT_SHOW", "MERCHANT_UPDATE",
-                         "QUEST_TURNED_IN", "CURRENCY_DISPLAY_UPDATE", "UNIT_AURA", "UNIT_STATS",
-                         "COMBAT_RATING_UPDATE" }) do
+                         "UNIT_AURA", "UNIT_STATS", "COMBAT_RATING_UPDATE" }) do
     register(event)
 end
 
@@ -1295,14 +1369,14 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         end
     elseif not WoWToolsForever_Char then
         return
-    -- No snapshot on PLAYER_LOGOUT: by then the client has torn down money, XP, stats, inventory
+    -- No refresh on PLAYER_LOGOUT: by then the client has torn down money, XP, stats, inventory
     -- and talents (they read as 0/empty), so it would overwrite the last good snapshot.
     elseif event == "UNIT_AURA" or event == "UNIT_STATS" then
         if arg1 == "player" then requestLight() end
     elseif event == "COMBAT_RATING_UPDATE" then
         requestLight()
     elseif event == "PLAYER_REGEN_ENABLED" then
-        if dirty then requestSnapshot() else requestLight() end
+        if dirty then requestRefresh({}) else requestLight() end
     elseif event == "AUCTION_HOUSE_CLOSED" then
         -- Auctionator has just stored the scan; read the items it found that are not in the export yet.
         if WoWToolsForever_Account.autoItems then
@@ -1311,28 +1385,27 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     elseif event == "BANKFRAME_OPENED" then
         bankOpen = true
         pcall(scanBank)
-        requestSnapshot() -- rescans once the bank tabs have loaded
+        requestRefresh({ "bags" }) -- rescans once the bank tabs have loaded
     elseif event == "BANKFRAME_CLOSED" then
         bankOpen = false
     elseif event == "PLAYERBANKSLOTS_CHANGED" then
-        if bankOpen then requestSnapshot() end
+        if bankOpen then requestRefresh({ "bags" }) end
     elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" then
         requestTradeSkillScan()
     elseif event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
         pcall(scanMerchant)
-    elseif event == "QUEST_TURNED_IN" then
-        pcall(trackQuest, arg1, arg3)
-    elseif event == "CURRENCY_DISPLAY_UPDATE" then
-        pcall(trackCurrency, arg1, arg3)
-        requestSnapshot()
-    elseif SNAPSHOT_EVENT[event] then
+    elseif event == "UNIT_INVENTORY_CHANGED" and arg1 ~= "player" then
+        return
+    elseif REFRESH_EVENTS[event] then
         if event == "BAG_UPDATE_DELAYED" or event == "PLAYER_ENTERING_WORLD" then pcall(trackBags) end
         if event == "PLAYER_MONEY" or event == "PLAYER_ENTERING_WORLD" then pcall(trackMoney) end
+        if event == "QUEST_TURNED_IN" then pcall(trackQuest, arg1, arg3) end
+        if event == "CURRENCY_DISPLAY_UPDATE" then pcall(trackCurrency, arg1, arg3) end
         if event == "PLAYER_ENTERING_WORLD" and not enteredWorld then
             enteredWorld = true
             C_Timer.After(3, runAppRequest)
         end
-        requestSnapshot()
+        requestRefresh(REFRESH_EVENTS[event])
     end
 end)
 
