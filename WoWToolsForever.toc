@@ -10,6 +10,7 @@
 ## Version: 2.9.0
 ## X-Website: https://github.com/kejith/WoWToolsForever
 ## X-Curse-Project-ID: 1834120
+## X-Wago-ID: qGY7BM6g
 ## OptionalDeps: Auctionator, TradeSkillMaster, RECrystallize, aux-addon, OribosExchange, TheUndermineJournal, Auc-Advanced, AuctionDB, AuctionLite, LibStub, LibDataBroker-1.1
 ## SavedVariables: WoWToolsForever_Account, WoWToolsForever_Items
 ## SavedVariablesPerCharacter: WoWToolsForever_Char
