@@ -1144,6 +1144,22 @@ def test_price_search_keeps_the_place():
     print("ok test_price_search_keeps_the_place")
 
 
+def test_price_search_enter_opens_a_result():
+    lua = new_runtime()
+    filler_items(lua)
+    load_addon(lua, data=app_data())
+    slash(lua, "price")
+    h = history_panel(lua)
+    type_in(lua, "filler 07")
+    assert "Filler 07" in h.title.text
+    # The item on screen is no longer in the list: Enter opens the first result, not the old one again.
+    type_in(lua, "filler 2")
+    assert "Filler 07" in h.title.text
+    h.box.scripts.OnEnterPressed(h.box)
+    assert "Filler 20" in h.title.text, h.title.text
+    print("ok test_price_search_enter_opens_a_result")
+
+
 def test_app_requests():
     lua = new_runtime()
     load_addon(lua, '{ id = 5, action = "sync" }')
@@ -2729,5 +2745,6 @@ if __name__ == "__main__":
     test_enchants_export()
     test_capture()
     test_price_search_keeps_the_place()
+    test_price_search_enter_opens_a_result()
     test_lua51_syntax()
     test_toc()

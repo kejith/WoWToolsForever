@@ -1079,7 +1079,12 @@ local function buildSearchBox()
     box:SetScript("OnEditFocusLost", function() wrap.box:setBorder(T.border) end)
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     box:SetScript("OnEnterPressed", function(self)
-        if results[1] then showItem(selected or results[1]) end
+        -- The item on screen stays if the search still lists it, else the first hit opens.
+        local open = results[1]
+        for _, id in ipairs(results) do
+            if id == selected then open = id break end
+        end
+        if open then showItem(open) end
         self:ClearFocus()
     end)
     -- Up/Down arrow keyboard navigation through search results
