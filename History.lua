@@ -511,6 +511,17 @@ local function shortCoins(copper)
     return c .. C
 end
 
+-- Whether the last price is a good one: compared with the average of the lowest prices of the scan days.
+-- One or two days say nothing about that, and a few percent are the usual noise.
+local TREND_DAYS, TREND_NOISE = 3, 5
+local function againstAverage(price, average, days)
+    if days < TREND_DAYS or not (average and average > 0) then return nil end
+    local off = math.floor(math.abs(price - average) / average * 100 + 0.5)
+    if off < TREND_NOISE then return L.historyUsual end
+    if price < average then return "|cff40c040" .. L.historyBelow:format(off) .. "|r" end
+    return "|cffff6060" .. L.historyAbove:format(off) .. "|r"
+end
+
 local function nameOf(id)
     return knownName(id) or index.names[id] or ("#" .. id)
 end
@@ -838,6 +849,8 @@ local function showItem(id)
         highest = (not highest or d.low > highest) and d.low or highest
     end
     local sumTxt = L.historyLast:format(dayText(newest.day), U.coins(last or newest.low))
+    local trend = againstAverage(last or newest.low, sum / #days, #days)
+    if trend then sumTxt = sumTxt .. "  ·  " .. trend end
     if liveP and liveSrc and liveSrc ~= "Auctionator" then
         sumTxt = sumTxt .. "  ·  " .. liveSrc .. ": " .. U.coins(liveP)
     end

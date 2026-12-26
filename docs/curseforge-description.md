@@ -4,7 +4,7 @@
 
 ## Price history
 
-Search any item Auctionator has scanned by name, ID or link, or browse the categories of the auction house, and see its lowest price, price range and number of offers per day. The graph marks every weekly reset, shades the weekends and names the weekdays, so you can spot prices that follow the week.
+Search any item Auctionator has scanned by name, ID or link, or browse the categories of the auction house, and see its lowest price, price range and number of offers per day, and whether the last price is below or above the average. The graph marks every weekly reset, shades the weekends and names the weekdays, so you can spot prices that follow the week.
 
 ![The price history of an herb](https://raw.githubusercontent.com/kejith/WoWToolsForever/main/docs/store/1-prices.jpg)
 

@@ -1186,6 +1186,35 @@ def test_automatic_item_run_is_quiet_until_it_has_news():
     print("ok test_automatic_item_run_is_quiet_until_it_has_news")
 
 
+def test_price_compared_with_the_average():
+    lua = new_runtime()
+    lua.execute("""items[7001] = { name = "Cheap Herb", equipLoc = "", classID = 7, loaded = true }
+                   items[7002] = { name = "Dear Herb", equipLoc = "", classID = 7, loaded = true }
+                   items[7003] = { name = "Steady Herb", equipLoc = "", classID = 7, loaded = true }
+                   items[7004] = { name = "Young Herb", equipLoc = "", classID = 7, loaded = true }
+                   local function scans(last, ...)
+                     local h = {}
+                     for i, price in ipairs({ ... }) do h[tostring(97 + i)] = price end
+                     return { m = last, h = h }
+                   end
+                   local db = Auctionator.Database.db
+                   db["7001"] = scans(70, 110, 120, 70)
+                   db["7002"] = scans(150, 100, 80, 150)
+                   db["7003"] = scans(102, 100, 98, 102)
+                   db["7004"] = scans(50, 100, 50)""")
+    load_addon(lua, data=app_data())
+    slash(lua, "price")
+    h = history_panel(lua)
+    for name, expected in (("cheap herb", "30% below average"), ("dear herb", "36% above average"),
+                           ("steady herb", "about average")):
+        type_in(lua, name)
+        assert expected in h.summary.text, (name, h.summary.text)
+    # Two days say nothing about what is usual.
+    type_in(lua, "young herb")
+    assert "average" not in h.summary.text, h.summary.text
+    print("ok test_price_compared_with_the_average")
+
+
 def test_app_requests():
     lua = new_runtime()
     load_addon(lua, '{ id = 5, action = "sync" }')
@@ -1890,7 +1919,7 @@ def test_price_history():
     assert results(lua) == ["|cff1eff00Peacebloom|r"], results(lua)
     assert h.status.text == "1 items · loading 2 names from the server", h.status.text
     assert h.title.text == "|cff1eff00Peacebloom|r" and h.item.shown
-    assert h.summary.text == f"Last seen {day_text(lua, 100)} at 0g 3s 60c", h.summary.text
+    assert h.summary.text == f"Last seen {day_text(lua, 100)} at 0g 3s 60c  ·  |cffff60605% above average|r", h.summary.text
     assert h.headerCard.shown and h.footCard.shown and h.frame.height == whole - 58 - 36
     stats = h.change.text
     assert stats.startswith("3 scan days: lowest 3") and stats.endswith("change +27%"), stats
@@ -2212,7 +2241,7 @@ def test_price_history_without_auctionator_or_lists():
     assert window(lua).tabs[PRICES].text == "Preise" and h.status.text == "0 Items · lade 1 Namen vom Server", h.status.text
     type_in(lua, "peace")
     assert h.change.text.startswith("3 Scantage: niedrigster"), h.change.text
-    assert h.summary.text == f"Zuletzt gesehen am {day_text(lua, 100, '%d.%m.')} für 0g 3s 60c", h.summary.text
+    assert h.summary.text == f"Zuletzt gesehen am {day_text(lua, 100, '%d.%m.')} für 0g 3s 60c  ·  |cffff60605% über dem Schnitt|r", h.summary.text
     print("ok test_price_history_without_auctionator_or_lists")
 
 
@@ -2774,5 +2803,6 @@ if __name__ == "__main__":
     test_price_search_enter_opens_a_result()
     test_list_filter_ignores_case_of_umlauts()
     test_automatic_item_run_is_quiet_until_it_has_news()
+    test_price_compared_with_the_average()
     test_lua51_syntax()
     test_toc()
