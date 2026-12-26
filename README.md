@@ -109,7 +109,7 @@ Limits:
 - Everything is read at login, at a level up and by `/wtf sync`. In between, an event refreshes only the sections it affects (a bag change the bags, a learned spell the spellbook, ...), and always the character and the currencies. `updated` is the time of the last refresh. Nothing is read at logout: the client has already cleared the character by then.
 - Nothing is read in combat; the refresh follows when the fight ends.
 - In a dungeon or a raid the client keeps the character's stats secret (attributes, spell power, crit, the buffs). A snapshot taken there keeps the stats and buffs of the last snapshot taken outside: `character.statsKept` is `true` then, and `character.statsUpdated` says when the stats were read. A character that was never saved outside has no stats until it is.
-- A snapshot expands all reputation categories, because collapsed factions cannot be read.
+- Factions below collapsed reputation categories cannot be listed, so the addon expands these categories for the moment of reading and collapses them again. While the reputation panel is open it leaves them alone; a faction you discover in a collapsed category meanwhile is exported after the panel is closed.
 - The item export starts over when the client build or the client language changes.
 
 ## Requests from outside

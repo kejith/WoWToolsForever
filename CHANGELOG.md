@@ -5,6 +5,7 @@ All notable changes to WoW Tools Forever will be documented in this file.
 ## [Unreleased]
 
 - Read only what changed: picking up an item, a kill or a new zone no longer makes the addon read the whole character (every item tooltip, all spells, all talents) again. Login, a level up and `/wtf sync` still read everything, and the exported data is the same.
+- Categories you collapsed in the reputation panel stay collapsed. The addon used to open all of them again and again.
 
 ## [2.9.0] - 2026-12-24
 

@@ -924,6 +924,117 @@ def test_partial_refreshes_equal_a_full_snapshot():
     print("ok test_partial_refreshes_equal_a_full_snapshot")
 
 
+# A reputation list that behaves like the client's: collapsed headers hide what is below them, nested ones
+# remember their state, and every toggle fires UPDATE_FACTION, at once or (lateEcho) a moment later.
+FACTIONS = r"""
+tree = {
+  { name = "Classic", isHeader = true, collapsed = true },
+  { name = "Horde", isHeader = true, isChild = true, collapsed = true, under = { 1 } },
+  { name = "Orgrimmar", factionID = 76, value = 4000, under = { 1, 2 } },
+  { name = "Booty Bay", factionID = 21, value = 10, under = { 1 } },
+  { name = "Guild", isHeader = true, collapsed = false },
+  { name = "Testers", factionID = 1168, value = 1, under = { 5 } },
+  { name = "Inactive", isHeader = true, collapsed = true },
+  { name = "Ratchet", factionID = 470, value = 5, under = { 7 } },
+}
+toggles, lateEcho = 0, false
+local function visible()
+  local out = {}
+  for _, f in ipairs(tree) do
+    local hidden = false
+    for _, i in ipairs(f.under or {}) do hidden = hidden or tree[i].collapsed end
+    if not hidden then out[#out + 1] = f end
+  end
+  return out
+end
+local function data(f)
+  return f and { name = f.name, factionID = f.factionID or 0, isHeader = f.isHeader or false, isChild = f.isChild or false,
+                 isCollapsed = f.collapsed or false, isHeaderWithRep = false, reaction = 5, currentStanding = f.value or 0,
+                 currentReactionThreshold = 0, nextReactionThreshold = 9000 }
+end
+local function toggle(index, collapsed)
+  local f = visible()[index]
+  assert(f.isHeader, "not a header")
+  f.collapsed, toggles = collapsed, toggles + 1
+  if lateEcho then C_Timer.After(0.1, function() fire("UPDATE_FACTION") end) else fire("UPDATE_FACTION") end
+end
+C_Reputation = {
+  GetNumFactions = function() return #visible() end,
+  GetFactionDataByIndex = function(i) return data(visible()[i]) end,
+  GetFactionDataByID = function(id) for _, f in ipairs(tree) do if f.factionID == id then return data(f) end end end,
+  ExpandFactionHeader = function(i) toggle(i, false) end,
+  CollapseFactionHeader = function(i) toggle(i, true) end,
+}
+function collapsedNames()
+  local out = {}
+  for _, f in ipairs(tree) do if f.collapsed then out[#out + 1] = f.name end end
+  return table.concat(out, ",")
+end
+ReputationFrame = widget("Frame", "ReputationFrame")
+ReputationFrame.shown = false
+function ReputationFrame:IsVisible() return self.shown end
+"""
+
+
+def test_reputation_leaves_the_panel_alone():
+    def values(lua):
+        return {f["name"]: f["value"] for f in char(lua)["reputation"]}
+
+    all_factions = {"Orgrimmar": 4000, "Booty Bay": 10, "Testers": 1, "Ratchet": 5}
+    for late in ("false", "true"):
+        lua = new_runtime()
+        lua.execute(FACTIONS)
+        lua.execute(f"lateEcho = {late}")
+        load_addon(lua)
+        g = lua.globals()
+        # Everything is read, and the headers are as the player left them.
+        assert values(lua) == all_factions and g.collapsedNames() == "Classic,Horde,Inactive"
+        assert char(lua)["reputation"][0]["category"] == "Classic / Horde"
+        assert g.toggles == 6, g.toggles
+        # The events this caused start no refresh, neither at once nor late.
+        lua.execute("advance(60)")
+        assert g.toggles == 6 and char(lua)["updated"] <= lua.eval("time()") - 50, late
+        # Other events do not touch the list (after a late echo it is read once more, to be safe).
+        lua.execute("fire('BAG_UPDATE_DELAYED'); advance(3)")
+        assert g.toggles == (12 if late == "true" else 6)
+        # A real change is read.
+        lua.execute("tree[3].value = 4100; advance(5); fire('UPDATE_FACTION'); advance(3)")
+        assert values(lua) == {**all_factions, "Orgrimmar": 4100} and g.collapsedNames() == "Classic,Horde,Inactive"
+
+    # While the panel is open nothing is toggled; known factions are still up to date, a new one follows later.
+    lua = new_runtime()
+    lua.execute(FACTIONS)
+    load_addon(lua)
+    g = lua.globals()
+    lua.execute("""ReputationFrame.shown, toggles = true, 0
+        tree[3].value, tree[6].value = 4200, 2
+        tree[9] = { name = "Everlook", factionID = 577, value = 3, under = { 7 } }
+        fire("UPDATE_FACTION"); advance(3)""")
+    assert g.toggles == 0 and values(lua) == {**all_factions, "Orgrimmar": 4200, "Testers": 2}
+    assert [f["name"] for f in char(lua)["reputation"]] == ["Orgrimmar", "Booty Bay", "Testers", "Ratchet"]
+    assert char(lua)["reputation"][0]["category"] == "Classic / Horde"
+    lua.execute("ReputationFrame.shown = false; fire('PLAYER_MONEY'); advance(3)")
+    assert values(lua)["Everlook"] == 3 and g.collapsedNames() == "Classic,Horde,Inactive"
+    # A sync reads all of it even with the panel open: the UI reloads right after.
+    lua.execute("ReputationFrame.shown, tree[9].name = true, 'Everlook 2'")
+    lua.eval("SlashCmdList.WOWTOOLSFOREVER")("sync")
+    assert "Everlook 2" in values(lua) and g.collapsedNames() == "Classic,Horde,Inactive"
+
+    # An error on the way: the headers are collapsed again, and the old list stays.
+    lua.execute("""ReputationFrame.shown = false
+        local read = C_Reputation.GetFactionDataByIndex
+        broken = true
+        C_Reputation.GetFactionDataByIndex = function(i)
+          local d = read(i)
+          if broken and d.name == "Ratchet" then broken = false error("boom") end
+          return d
+        end
+        advance(5); fire("UPDATE_FACTION"); advance(3)""")
+    assert "boom" in char(lua)["errors"]["reputation"] and "Ratchet" in values(lua)
+    assert g.collapsedNames() == "Classic,Horde,Inactive"
+    print("ok test_reputation_leaves_the_panel_alone")
+
+
 def test_payouts():
     lua = new_runtime()
     lua.execute("counts[284583] = 1; counts[248766] = 2")
@@ -2547,6 +2658,7 @@ if __name__ == "__main__":
     test_combat_and_bank()
     test_refresh_reads_what_changed()
     test_partial_refreshes_equal_a_full_snapshot()
+    test_reputation_leaves_the_panel_alone()
     test_payouts()
     test_recipes_and_vendor()
     test_item_export()

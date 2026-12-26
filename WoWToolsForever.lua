@@ -556,11 +556,27 @@ local function joinCategory(header, subheader)
     return subheader or header
 end
 
-local function collectReputation()
-    -- Collapsed headers hide their factions from the index API; this expands the reputation panel.
-    try(C_Reputation.ExpandAllFactionHeaders)
-    local factions, header, subheader = {}, nil, nil
-    for index = 1, C_Reputation.GetNumFactions() do
+local function factionRecord(d, category)
+    return {
+        id = d.factionID,
+        name = d.name,
+        category = category,
+        reaction = d.reaction,
+        standing = _G["FACTION_STANDING_LABEL" .. tostring(d.reaction)],
+        value = num(d.currentStanding),
+        min = num(d.currentReactionThreshold),
+        max = num(d.nextReactionThreshold),
+        atWar = d.atWarWith or nil,
+    }
+end
+
+-- Reads the list of the reputation panel from top to bottom. The index API hides the factions below a
+-- collapsed header. With `opened` such headers are expanded on the way and noted there; without it they
+-- stay as they are, and the second result tells that there are some.
+local function readFactions(opened)
+    local factions, header, subheader, hidden = {}, nil, nil, false
+    local index = 1
+    while index <= C_Reputation.GetNumFactions() do
         local d = C_Reputation.GetFactionDataByIndex(index)
         if d then
             local category = joinCategory(header, subheader)
@@ -569,22 +585,72 @@ local function collectReputation()
             elseif d.isHeader then
                 subheader = d.name
             end
-            if not d.isHeader or d.isHeaderWithRep then
-                factions[#factions + 1] = {
-                    id = d.factionID,
-                    name = d.name,
-                    category = category,
-                    reaction = d.reaction,
-                    standing = _G["FACTION_STANDING_LABEL" .. tostring(d.reaction)],
-                    value = num(d.currentStanding),
-                    min = num(d.currentReactionThreshold),
-                    max = num(d.nextReactionThreshold),
-                    atWar = d.atWarWith or nil,
-                }
+            if not d.isHeader or d.isHeaderWithRep then factions[#factions + 1] = factionRecord(d, category) end
+            if d.isHeader and d.isCollapsed then
+                if opened then
+                    try(C_Reputation.ExpandFactionHeader, index)
+                    local now = C_Reputation.GetFactionDataByIndex(index)
+                    if now and not now.isCollapsed then
+                        opened[#opened + 1] = { index = index, name = d.name }
+                    else
+                        unfinished = true
+                    end
+                else
+                    hidden = true
+                end
             end
         end
+        index = index + 1
     end
-    return factions
+    return factions, hidden
+end
+
+-- The panel is open: it stays as the player sees it. Factions below collapsed headers keep their place in
+-- the last list and are read by their ID; one discovered since then follows once the panel is closed.
+local function readFactionsBehindPanel()
+    local factions, hidden = readFactions()
+    if not hidden then return factions end
+    unfinished = true
+    local old = WoWToolsForever_Char.reputation
+    if type(old) ~= "table" then return factions end
+    local shown, known, out = {}, {}, {}
+    for _, f in ipairs(factions) do shown[f.id] = f end
+    for _, f in ipairs(old) do
+        local d = not shown[f.id] and try(C_Reputation.GetFactionDataByID, f.id)
+        known[f.id] = true
+        out[#out + 1] = shown[f.id] or (d and factionRecord(d, f.category)) or f
+    end
+    for _, f in ipairs(factions) do
+        if not known[f.id] then out[#out + 1] = f end
+    end
+    return out
+end
+
+local function collapseHeader(opened)
+    local d = C_Reputation.GetFactionDataByIndex(opened.index)
+    if d and d.isHeader and not d.isCollapsed and d.name == opened.name then
+        C_Reputation.CollapseFactionHeader(opened.index)
+    end
+end
+
+-- Expanding and collapsing headers fires UPDATE_FACTION, which must not start the next refresh.
+local readingReputation, headersToggled = false, nil
+
+local function collectReputation(evenIfOpen)
+    if not evenIfOpen and ReputationFrame and try(ReputationFrame.IsVisible, ReputationFrame) then
+        return readFactionsBehindPanel()
+    end
+    local opened = {}
+    readingReputation = true
+    local ok, result = pcall(readFactions, opened)
+    -- Collapse them again, from the bottom up: that way the indexes above stay valid.
+    for i = #opened, 1, -1 do
+        pcall(collapseHeader, opened[i])
+    end
+    readingReputation = false
+    if #opened > 0 then headersToggled = GetTime() end
+    if not ok then error(result, 0) end
+    return result
 end
 
 local function collectSkills()
@@ -1016,13 +1082,13 @@ end
 
 -- Reads the stale sections. One that fails keeps its previous data and records the error for the server
 -- to report; it stays stale, like one that is unfinished, so the next refresh tries it again.
-local function refresh()
+local function refresh(evenIfOpen)
     local db = WoWToolsForever_Char
     for _, section in ipairs(SECTIONS) do
         local key = section.key
         if stale[key] then
             stale[key], unfinished = nil, false
-            local ok, result = pcall(section.collect)
+            local ok, result = pcall(section.collect, evenIfOpen)
             if not ok or result == nil then
                 db.errors[key] = ok and "no data returned" or tostring(result)
                 unfinished = true
@@ -1048,10 +1114,10 @@ local function markAll()
     for _, section in ipairs(SECTIONS) do stale[section.key] = true end
 end
 
--- Everything at once, for a sync.
+-- Everything at once, for a sync: also the reputation below collapsed headers while its panel is open.
 local function snapshot()
     markAll()
-    refresh()
+    refresh(true)
 end
 
 local pending, dirty = false, false
@@ -1394,6 +1460,12 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         requestTradeSkillScan()
     elseif event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
         pcall(scanMerchant)
+    elseif event == "UPDATE_FACTION" and readingReputation then
+        return -- the addon itself expands and collapses headers right now
+    elseif event == "UPDATE_FACTION" and headersToggled and GetTime() - headersToggled < 1 then
+        -- Maybe a late echo of that: the next refresh reads the reputation again, but this starts none,
+        -- or the addon would keep itself busy forever.
+        stale.reputation = true
     elseif event == "UNIT_INVENTORY_CHANGED" and arg1 ~= "player" then
         return
     elseif REFRESH_EVENTS[event] then
