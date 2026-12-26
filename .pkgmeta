@@ -20,3 +20,4 @@ ignore:
   - tests
   - scripts
   - justfile
+  - .previews
