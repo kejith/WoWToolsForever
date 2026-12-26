@@ -739,6 +739,7 @@ local WRAP = 250
 local function tooltip(name)
     local tip = CreateFrame("Frame", name, UIParent, "TooltipBackdropTemplate")
     tip.strata, tip.shown, tip.rows, tip.used = "FULLSCREEN", false, {}, 0
+    tip.backdrop.bg = { 0.085, 0.09, 0.16, 0.95 } -- measured in a screenshot of Forever
     function tip:ClearLines()
         for _, row in ipairs(self.rows) do
             row.left:Hide()
