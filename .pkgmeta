@@ -15,5 +15,8 @@ ignore:
   - .release-changelog.md
   - CONTRIBUTING.md
   - GEMINI.md
+  - logo.png
   - docs
   - tests
+  - scripts
+  - justfile

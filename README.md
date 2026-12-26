@@ -125,8 +125,8 @@ WoWToolsForever_AppRequest = { id = 1, action = "items", full = false }
 
 `tests/test_addon.py` runs the addon in Lua 5.4 against a stubbed WoW API (snapshot, combat, bank, payouts, recipes, vendor prices, item export, requests, the list window with search, its three tabs, shopping lists, settings, tooltip lines and vendor hints, minimap button, both languages, the `.toc`):
 
-```
-uv run tests/test_addon.py
+```bash
+just check-fast   # or: uv run tests/test_addon.py
 ```
 
 The game itself runs Lua 5.1 with its own API, so a change still needs a look in the game. The widget stubs answer every method they do not know with nothing, so they cannot tell whether a frame looks right.
@@ -146,6 +146,10 @@ Releases are automatic. Raise `## Version:` in `WoWToolsForever.toc`, add a matc
 3. The release workflow extracts that version's section from `CHANGELOG.md` (or uses the optional `workflow_dispatch` `changelog` input, falling back to git commits if omitted), builds `WoWToolsForever-v<version>.zip` with the [BigWigs packager](https://github.com/BigWigsMods/packager), checks it, and publishes it with the Markdown changelog to GitHub Releases, CurseForge, and Wago.
 
 A tag pushed by hand (`git tag v<version> && git push origin v<version>`) starts the same release workflow. The tag must match the version in the `.toc`. `.pkgmeta` lists what stays out of the zip.
+
+### The CurseForge page
+
+CurseForge has no interface for the description and the pictures of a project, so they are updated by hand from this repository. `just store` paints the pictures in `docs/store` with the addon's own interface code (it needs a local export of the game's art), `docs/curseforge-description.md` is the text, and `just store-status` lists what changed since the last release. The routine for a release is in [docs/curseforge.md](docs/curseforge.md).
 
 ### CurseForge and Wago
 
