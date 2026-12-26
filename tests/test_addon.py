@@ -1117,6 +1117,33 @@ def test_item_export():
     print("ok test_item_export")
 
 
+def filler_items(lua):
+    """Forty scanned items "Filler 00".."Filler 39", more than the price list shows at once."""
+    lua.execute("""for i = 0, 39 do
+                     items[7000 + i] = { name = ("Filler %02d"):format(i), equipLoc = "", classID = 7, loaded = true }
+                     Auctionator.Database.db[tostring(7000 + i)] = { m = 100 + i, h = { ["100"] = 100 + i } }
+                   end""")
+
+
+def test_price_search_keeps_the_place():
+    lua = new_runtime()
+    filler_items(lua)
+    load_addon(lua, data=app_data())
+    slash(lua, "price")
+    w, h = window(lua), history_panel(lua)
+    type_in(lua, "filler")
+    h.scripts.OnMouseWheel(h, -5)
+    scrolled = results(lua)
+    assert "Filler 00" not in scrolled[0], scrolled[0]
+    # The same search again (names arrived, a scan was stored) leaves the list where it is.
+    lua.execute("fire('AUCTION_HOUSE_CLOSED')")
+    assert results(lua) == scrolled, results(lua)[0]
+    # Another search starts at the top.
+    type_in(lua, "filler 1")
+    assert "Filler 10" in results(lua)[0], results(lua)[0]
+    print("ok test_price_search_keeps_the_place")
+
+
 def test_app_requests():
     lua = new_runtime()
     load_addon(lua, '{ id = 5, action = "sync" }')
@@ -2701,5 +2728,6 @@ if __name__ == "__main__":
     test_locales()
     test_enchants_export()
     test_capture()
+    test_price_search_keeps_the_place()
     test_lua51_syntax()
     test_toc()

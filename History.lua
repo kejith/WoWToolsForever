@@ -49,6 +49,7 @@ local WEEKDAY_SETS = {
 
 local panel
 local results, offset, selected = {}, 0, nil
+local searched -- what the result list answers (text, category, order), to keep its place when asked again
 local category -- the auction house category the search is limited to (a node of ns.categories), or nil
 local index = { names = {}, lower = {}, ids = {}, lastDay = nil, built = false, building = false, stale = false,
                 waiting = {}, tries = {}, asked = {}, loading = false, unnamed = 0 }
@@ -904,7 +905,9 @@ local function search()
     local text = panel.box:GetText() or ""
     local found, total, byId = find(text)
     local note = byId and "" or nameNote()
-    offset = 0
+    -- Names still loading or a new scan ask the same again: the list stays where the player scrolled it.
+    local asked = text .. "\0" .. (category and C.path(category) or "") .. "\0" .. sortMode()
+    if asked ~= searched then searched, offset = asked, 0 end
     if not hasData() then
         results = {}
         panel.status:SetText("")
