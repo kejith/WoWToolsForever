@@ -7,6 +7,7 @@ local _, ns = ...
 local L = ns.L
 local U = ns.util -- helpers of Lists.lua
 local C = ns.categories -- the auction house category tree (Categories.lua)
+local lower = U.lower
 
 local ROW_HEIGHT = 22
 local MAX_RESULTS = 500
@@ -213,11 +214,6 @@ end
 
 local function dayText(day)
     return date(L.historyDay, dayTime(day))
-end
-
--- Lua lowers only ASCII; the umlauts of the German client are lowered by hand.
-local function lower(text)
-    return (text:lower():gsub("\195\132", "\195\164"):gsub("\195\150", "\195\182"):gsub("\195\156", "\195\188"))
 end
 
 -- One item's history, oldest day first: {day, low, high, offers}. Merges local Auctionator data with SyncHistory.lua.

@@ -47,6 +47,7 @@ local OLD_DATA = 86400 -- seconds until the age of the data gets the warning col
 local WARN = { 1, 0.78, 0.25 }
 
 local say, try, num, str, settings, charData = D.say, D.try, D.num, D.str, D.settings, D.charData
+local lower = D.lower
 local listsOf, rowsOf, coins, expand = D.listsOf, D.rowsOf, D.coins, D.expand
 local shownName, qualityColor, itemLink, quantity = D.shownName, D.qualityColor, D.itemLink, D.quantity
 local MAX_SHOP_QTY, isEditableList, hasQtyList = D.MAX_SHOP_QTY, D.isEditableList, D.hasQtyList
@@ -338,10 +339,10 @@ end
 local function matchesFilter(list, row, info)
     if shopOnly() and not effectiveShop(list, row) then return false end
     if filterText == "" then return true end
-    local q = filterText:lower()
-    local nm = shownName(row):lower()
+    local q = lower(filterText)
+    local nm = lower(shownName(row))
     if nm:find(q, 1, true) then return true end
-    local inf = (info or expand(row.info)):lower()
+    local inf = lower(info or expand(row.info))
     if inf:find(q, 1, true) then return true end
     if row.id and tostring(row.id) == q then return true end
     return false

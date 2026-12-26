@@ -1160,6 +1160,18 @@ def test_price_search_enter_opens_a_result():
     print("ok test_price_search_enter_opens_a_result")
 
 
+def test_list_filter_ignores_case_of_umlauts():
+    lua = new_runtime("deDE")
+    lua.execute("items[1003] = nil")
+    load_addon(lua, data=app_data().replace("Old Boots", "\u00c4rmel des Magiers"))
+    slash(lua, "show")
+    w = window(lua)
+    w.filterBox.SetText(w.filterBox, "\u00e4rmel")
+    w.filterBox.scripts.OnTextChanged(w.filterBox, True)
+    assert [r for r in visible(lua) if r[0] == "item" and "\u00c4rmel" in r[1]], visible(lua)
+    print("ok test_list_filter_ignores_case_of_umlauts")
+
+
 def test_app_requests():
     lua = new_runtime()
     load_addon(lua, '{ id = 5, action = "sync" }')
@@ -2746,5 +2758,6 @@ if __name__ == "__main__":
     test_capture()
     test_price_search_keeps_the_place()
     test_price_search_enter_opens_a_result()
+    test_list_filter_ignores_case_of_umlauts()
     test_lua51_syntax()
     test_toc()

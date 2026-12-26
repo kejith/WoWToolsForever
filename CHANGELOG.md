@@ -8,6 +8,7 @@ All notable changes to WoW Tools Forever will be documented in this file.
 - Categories you collapsed in the reputation panel stay collapsed. The addon used to open all of them again and again.
 - Fix the price search jumping back to the top of its results while item names are still loading or after a visit to the auction house.
 - Fix Enter in the price search showing the previous item again instead of the first hit of the new search.
+- Fix the filter of the lists missing names with a capital umlaut or accented letter ("ärmel" did not find "Ärmel").
 
 ## [2.9.0] - 2026-12-24
 

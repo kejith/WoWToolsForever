@@ -300,7 +300,7 @@ end
 
 -- What History.lua (the price history tab) shares with this file.
 ns.util = {
-    try = try, num = num, str = str, coins = coins, settings = settings, itemLink = itemLink,
+    try = try, num = num, str = str, lower = D.lower, coins = coins, settings = settings, itemLink = itemLink,
     searchRows = searchRows, QUESTION_MARK = QUESTION_MARK, MAGNIFIER = MAGNIFIER,
     THEME = THEME, hasAtlas = hasAtlas, solid = solid, colorTex = colorTex, frameBox = frameBox,
     flatButton = flatButton, fitButton = fitButton, textWidth = textWidth, rowArt = rowArt, itemIcon = itemIcon, setIcon = setIcon,

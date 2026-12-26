@@ -37,6 +37,14 @@ local function str(v)
     if type(v) == "string" and not isSecret(v) and v ~= "" then return v end
 end
 
+-- Lua 5.1 in the client lowers only ASCII; the accented Latin letters (U+00C0 to U+00DE, without the
+-- multiplication sign) are lowered by hand.
+local function lower(text)
+    return (text:lower():gsub("\195([\128-\158])", function(byte)
+        if byte ~= "\151" then return "\195" .. string.char(byte:byte() + 32) end
+    end))
+end
+
 -- The account-wide SavedVariables; they exist once the addon has loaded.
 local function settings()
     if type(WoWToolsForever_Account) ~= "table" then WoWToolsForever_Account = {} end
@@ -440,7 +448,7 @@ end
 
 ns._listsData = {
     MAGNIFIER = MAGNIFIER, QUESTION_MARK = QUESTION_MARK,
-    say = say, try = try, num = num, str = str, settings = settings, charData = charData,
+    say = say, try = try, num = num, str = str, lower = lower, settings = settings, charData = charData,
     listsOf = listsOf, rowsOf = rowsOf, coins = coins, expand = expand,
     shownName = shownName, qualityColor = qualityColor, itemLink = itemLink, quantity = quantity,
     MAX_SHOP_QTY = MAX_SHOP_QTY, isEditableList = isEditableList, hasQtyList = hasQtyList,
