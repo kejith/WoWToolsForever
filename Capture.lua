@@ -221,14 +221,6 @@ local function buildViews(arg)
     return views
 end
 
-function Capture.IsRunning()
-    return state ~= nil
-end
-
-function Capture.Stop()
-    if state then finish(true) end
-end
-
 function Capture.Start(arg)
     local trimmed = strtrim and strtrim(arg or "") or (arg or ""):match("^%s*(.-)%s*$")
     local lower = trimmed:lower()
