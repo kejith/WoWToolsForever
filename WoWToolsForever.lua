@@ -1300,7 +1300,7 @@ end
 local function startItemRun(opts)
     opts = opts or {}
     if itemRun then
-        say("itemsRunning", itemRun.done, itemRun.total)
+        if not opts.quiet then say("itemsRunning", itemRun.done, itemRun.total) end
         return
     end
     local source, ids = "auctionator", opts.items
@@ -1333,7 +1333,7 @@ local function startItemRun(opts)
         return
     end
     run.ticker = C_Timer.NewTicker(ITEM_TICK, itemTick)
-    say("itemsStart", run.total, source)
+    if not opts.quiet then say("itemsStart", run.total, source) end
 end
 
 ---------------------------------------------------------------------------------------------------

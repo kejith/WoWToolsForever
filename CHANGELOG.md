@@ -9,6 +9,7 @@ All notable changes to WoW Tools Forever will be documented in this file.
 - Fix the price search jumping back to the top of its results while item names are still loading or after a visit to the auction house.
 - Fix Enter in the price search showing the previous item again instead of the first hit of the new search.
 - Fix the filter of the lists missing names with a capital umlaut or accented letter ("ärmel" did not find "Ärmel").
+- The automatic item export after closing the auction house only writes to the chat when it has read something; items the server never sends no longer announce a new run every time.
 
 ## [2.9.0] - 2026-12-24
 

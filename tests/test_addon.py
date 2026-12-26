@@ -1172,6 +1172,20 @@ def test_list_filter_ignores_case_of_umlauts():
     print("ok test_list_filter_ignores_case_of_umlauts")
 
 
+def test_automatic_item_run_is_quiet_until_it_has_news():
+    lua = new_runtime()
+    load_addon(lua)
+    # 1004 is equippable and listed, but the server never sends it: every scan tries it again.
+    lua.execute("""items[1004] = { name = "Ghost Ring", equipLoc = "INVTYPE_FINGER", classID = 4, noName = true }
+                   C_Item.GetItemInfo = (function(get) return function(id) if id == 1004 then return nil end return get(id) end end)(C_Item.GetItemInfo)
+                   Auctionator.Database.db["1004"] = Auctionator.Database.db["1001"]""")
+    lua.globals().SlashCmdList.WOWTOOLSFOREVER("items")
+    lua.execute("advance(20)")
+    lua.execute('printed = {}; fire("AUCTION_HOUSE_CLOSED"); advance(2); fire("AUCTION_HOUSE_CLOSED"); advance(20)')
+    assert printed(lua) == [], printed(lua)
+    print("ok test_automatic_item_run_is_quiet_until_it_has_news")
+
+
 def test_app_requests():
     lua = new_runtime()
     load_addon(lua, '{ id = 5, action = "sync" }')
@@ -2759,5 +2773,6 @@ if __name__ == "__main__":
     test_price_search_keeps_the_place()
     test_price_search_enter_opens_a_result()
     test_list_filter_ignores_case_of_umlauts()
+    test_automatic_item_run_is_quiet_until_it_has_news()
     test_lua51_syntax()
     test_toc()
