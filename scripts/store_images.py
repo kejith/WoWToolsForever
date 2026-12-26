@@ -8,16 +8,15 @@
     uv run scripts/store_images.py            renew the pictures that look different now
     uv run scripts/store_images.py --check    only say which ones would change
 
-The interface is the addon's own code running in a simulated client (scripts/store), with a made-up character and made-up
-prices. Icons and the font of the game come from a local export in build/gameart: see docs/curseforge.md. Scenery and
-banner are original.
+The interface is the addon's own code running in a simulated client (scripts/kit.py finds it), with a made-up character
+and made-up prices. Icons and the font of the game come from a local export in build/gameart: see docs/curseforge.md.
+Scenery and banner are original.
 """
-import pathlib
-import sys
-
 from PIL import Image
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "store"))
+import kit
+
+kit.use_store()
 import gallery  # noqa: E402
 import paint  # noqa: E402
 from scene import Tools  # noqa: E402

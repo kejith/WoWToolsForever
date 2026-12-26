@@ -33,14 +33,15 @@ A new window or function that a player should see gets a picture of its own in `
 
 ## What the pictures need
 
-`scripts/store_images.py` runs the addon in a simulated client (`scripts/store/`): `layout.lua` places the frames, `paint.py`
-draws them, `scene.py` holds made-up
-lists and three weeks of made-up prices. A method of the game that `layout.lua` does not know stops the run
-with its name, as does a missing texture. The simulation is not the game: rendering and input still need a look in the
-client. All files of `scripts/store/` except `scene.py` are the same in Scoopify and WoWToolsForever: change both.
+`scripts/store_images.py` runs the addon in a simulated client. The client is shared by the author's addons and lives in
+wow-tools-forever, in `scripts/addon_kit/store/`: `layout.lua` places the frames, `paint.py` draws them.
+`scripts/kit.py` finds it in the checkout `../wow`, or in the one that `WOW_TOOLS_DIR` names. `scripts/store/scene.py`
+of this repository holds made-up lists and three weeks of made-up prices. A method of the game that `layout.lua` does
+not know stops the run with its name, as does a missing texture. The simulation is not the game: rendering and input
+still need a look in the client. After a change to the shared files run `just store` in Scoopify and in WoWToolsForever.
 
 The font and the art of the game are not part of this repository. Export them from your own installation into
-`build/gameart/` (ignored by git):
+`build/gameart/` of the main checkout (ignored by git; worktrees use it too):
 
 - `FRIZQT__.TTF`, the font of the game
 - `icons/<FileDataID>.png` for the items the pictures use
