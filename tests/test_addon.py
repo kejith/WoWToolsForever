@@ -13,6 +13,7 @@ with API it does not find, the way it does on a client that lacks a function.
 import os
 import re
 
+from lupa.lua51 import LuaRuntime as Lua51Runtime
 from lupa.lua54 import LuaRuntime, lua_type
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2637,6 +2638,17 @@ def test_lists_filter_sync_notice_and_empty_actions():
     print("ok test_lists_filter_sync_notice_and_empty_actions")
 
 
+def test_lua51_syntax():
+    """The game runs Lua 5.1: it has neither the operators of 5.4 nor its room for upvalues (60 per function)."""
+    loadstring = Lua51Runtime().globals().loadstring
+    assert isinstance(loadstring("return 7 // 2"), tuple), "the check must reject newer syntax"
+    for name in os.listdir(ROOT):
+        if name.endswith(".lua"):
+            chunk = loadstring(read(name), "@" + name)
+            assert not isinstance(chunk, tuple), chunk
+    print("ok test_lua51_syntax")
+
+
 def test_toc():
     fields, files = toc()
     assert fields["Interface"] == "16001" and re.fullmatch(r"\d+\.\d+\.\d+", fields["Version"]), fields
@@ -2689,4 +2701,5 @@ if __name__ == "__main__":
     test_locales()
     test_enchants_export()
     test_capture()
+    test_lua51_syntax()
     test_toc()

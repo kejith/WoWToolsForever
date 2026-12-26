@@ -124,13 +124,13 @@ WoWToolsForever_AppRequest = { id = 1, action = "items", full = false }
 
 ## Development
 
-`tests/test_addon.py` runs the addon in Lua 5.4 against a stubbed WoW API (snapshot, combat, bank, payouts, recipes, vendor prices, item export, requests, the list window with search, its three tabs, shopping lists, settings, tooltip lines and vendor hints, minimap button, both languages, the `.toc`):
+`tests/test_addon.py` runs the addon in Lua 5.4 against a stubbed WoW API (snapshot, combat, bank, payouts, recipes, vendor prices, item export, requests, the list window with search, its three tabs, shopping lists, settings, tooltip lines and vendor hints, minimap button, both languages, the `.toc`) and compiles every file with Lua 5.1, the version of the game:
 
 ```bash
 just check-fast   # or: uv run tests/test_addon.py
 ```
 
-The game itself runs Lua 5.1 with its own API, so a change still needs a look in the game. The widget stubs answer every method they do not know with nothing, so they cannot tell whether a frame looks right.
+The game has its own API, so a change still needs a look in the game. The widget stubs answer every method they do not know with nothing, so they cannot tell whether a frame looks right.
 
 The window uses a custom dark stone theme (1px pixel-aligned borders, flat underline tabs, flat buttons, thin scrollbars, cropped icons with 1px quality frames) without relying on Blizzard panel templates. The magnifier atlas (`common-search-magnifyingglass`) is looked up via `C_Texture.GetAtlasInfo` first and falls back to an icon texture.
 
