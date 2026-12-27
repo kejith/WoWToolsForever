@@ -261,14 +261,46 @@ local function history(id)
     return out, last
 end
 
--- The last scanned price of an item (the minimum buyout Auctionator saw last, else the lowest of the newest
--- scan day), remembered until the next search.
+-- The price history() returns as the last one, or else the lowest of its newest day, without building the
+-- history: a search sorted by price asks this for every hit.
+local function newestPrice(id)
+    local db = database()
+    local entry = db and db[tostring(id)]
+    local localLast, localDay, localKey
+    if type(entry) == "table" and type(entry.h) == "table" then
+        for key, high in pairs(entry.h) do
+            local day, top = tonumber(key), U.num(high)
+            if day and top and top > 0 and (not localDay or day > localDay) then
+                localDay, localKey = day, key
+            end
+        end
+        localLast = U.num(entry.m)
+    end
+    local synced = parseSyncItem(id)
+    local syncDay = synced and synced.maxDay
+    local last = localLast
+    if not last or (synced and synced.m and syncDay and (not localDay or syncDay > localDay)) then
+        last = (synced and synced.m) or last
+    end
+    if last and last > 0 then return last end
+    local day, low = localDay, nil
+    if syncDay and (not day or syncDay > day) then day = syncDay end
+    if localDay and localDay == day then
+        local top = U.num(entry.h[localKey])
+        low = type(entry.l) == "table" and U.num(entry.l[localKey])
+        if not (low and low > 0 and low <= top) then low = top end
+    end
+    local sd = day and synced and synced.days[day]
+    if sd and (not low or sd.low < low) then low = sd.low end
+    return low
+end
+
+-- The last scanned price of an item, remembered until the next search.
 local priceCache = {}
 local function lastPrice(id)
     local price = priceCache[id]
     if price == nil then
-        local days, last = history(id)
-        price = (last and last > 0 and last) or (days[#days] and days[#days].low) or false
+        price = newestPrice(id) or false
         priceCache[id] = price
     end
     return price or nil
@@ -1097,7 +1129,8 @@ local function buildSearchBox()
         self:ClearFocus()
     end)
     -- Up/Down arrow keyboard navigation through search results
-    box:SetScript("OnKeyDown", function(_, key)
+    -- OnArrowPressed is the edit box's own script for the arrow keys (Blizzard's auto complete uses it).
+    box:SetScript("OnArrowPressed", function(_, key)
         if (key ~= "DOWN" and key ~= "UP") or #results == 0 then return end
         local idx = 0
         for i, id in ipairs(results) do

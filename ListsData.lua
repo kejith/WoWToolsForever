@@ -38,10 +38,16 @@ local function str(v)
 end
 
 -- Lua 5.1 in the client lowers only ASCII; the accented Latin letters (U+00C0 to U+00DE, without the
--- multiplication sign) are lowered by hand.
+-- multiplication sign) and the Cyrillic ones (U+0400 to U+042F) are lowered by hand.
 local function lower(text)
-    return (text:lower():gsub("\195([\128-\158])", function(byte)
+    text = text:lower():gsub("\195([\128-\158])", function(byte)
         if byte ~= "\151" then return "\195" .. string.char(byte:byte() + 32) end
+    end)
+    return (text:gsub("\208([\128-\175])", function(byte)
+        local b = byte:byte()
+        if b < 144 then return "\209" .. string.char(b + 16) end
+        if b < 160 then return "\208" .. string.char(b + 32) end
+        return "\209" .. string.char(b - 32)
     end))
 end
 
