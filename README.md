@@ -10,9 +10,14 @@ The addon works on every client language. Its chat messages are English or Germa
 
 ## Installation
 
-Unpack the zip of the [latest release](https://github.com/kejith/WoWToolsForever/releases/latest) into `World of Warcraft\_forever_\Interface\AddOns`, so that the folder `WoWToolsForever` sits there. Then type `/reload` in the game, open your bank once and open each profession window once.
+Pick one of these ways, so two updaters do not overwrite each other:
 
-The desktop app installs and updates the addon with one click (page "Connection").
+- **CurseForge app:** install [the addon's CurseForge project](https://www.curseforge.com/wow/addons/wow-tools-forever) into World of Warcraft: Forever.
+- **WowUp**, if your version of it knows World of Warcraft: Forever: the CurseForge edition finds the addon in its search; otherwise use "Get Addons" > "Install from URL" with `https://github.com/kejith/WoWToolsForever`, which takes the GitHub releases.
+- **Desktop app:** [WoW Tools Forever](https://github.com/kejith/wow-tools-forever) installs and updates the addon with one click (page "Setup").
+- **By hand:** unpack the zip of the [latest release](https://github.com/kejith/WoWToolsForever/releases/latest) into `World of Warcraft\_forever_\Interface\AddOns`, so that the folder `WoWToolsForever` sits there.
+
+Then type `/reload` in the game, open your bank once and open each profession window once.
 
 Auctionator is optional. The item export needs it, because it reads the items from the Auctionator scans of the last 4 days. The lists use it to search several items at once and to keep shopping lists, the price history reads its scans.
 
