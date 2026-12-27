@@ -1172,6 +1172,64 @@ def test_list_filter_ignores_case_of_umlauts():
     print("ok test_list_filter_ignores_case_of_umlauts")
 
 
+def test_search_ignores_case_of_cyrillic():
+    lua = new_runtime("ruRU")
+    lua.execute("""items[1003] = nil
+                   items[7100] = { name = "\u0401\u0436 \u0420\u044b\u0446\u0430\u0440\u044f", equipLoc = "", classID = 7, loaded = true }
+                   Auctionator.Database.db["7100"] = { m = 5, h = { ["100"] = 5 } }""")
+    load_addon(lua, data=app_data().replace("Old Boots", "\u041f\u043b\u0430\u0449 \u042f\u0433\u0435\u0440\u044f"))
+    slash(lua, "show")
+    w = window(lua)
+    for typed in ("\u043f\u043b\u0430\u0449", "\u044f\u0433\u0435\u0440\u044f", "\u042f\u0413\u0415\u0420\u042f"):
+        w.filterBox.SetText(w.filterBox, typed)
+        w.filterBox.scripts.OnTextChanged(w.filterBox, True)
+        assert [r for r in visible(lua) if r[0] == "item" and "\u042f\u0433\u0435\u0440\u044f" in r[1]], (typed, visible(lua))
+    slash(lua, "price")
+    for typed in ("\u0451\u0436 \u0440\u044b\u0446", "\u0401\u0416 \u0420\u042b\u0426"):
+        type_in(lua, typed)
+        assert len(results(lua)) == 1 and "\u0420\u044b\u0446\u0430\u0440\u044f" in results(lua)[0], (typed, results(lua))
+    print("ok test_search_ignores_case_of_cyrillic")
+
+
+def test_price_sort_uses_the_newest_price():
+    lua = new_runtime()
+    lua.execute("""for i = 1, 4 do
+                     items[7200 + i] = { name = "Sorted " .. i, equipLoc = "", classID = 7, loaded = true }
+                   end
+                   local db = Auctionator.Database.db
+                   db["7201"] = { m = 300, h = { ["100"] = 999 } }
+                   -- No last price: the lowest of the newest day counts.
+                   db["7202"] = { h = { ["99"] = 50, ["100"] = 250 }, l = { ["100"] = 200 } }
+                   db["7203"] = { m = 0, h = { ["100"] = 100 } }
+                   -- A newer synced scan beats the local price.
+                   db["7204"] = { m = 900, h = { ["100"] = 900 } }
+                   sync = { day0 = Auctionator.Constants.SCAN_DAY_0, lastDay = 101, items = { [7204] = "150|101,150,150,1" } }""")
+    load_addon(lua, data=app_data(), sync_history="sync")
+    slash(lua, "price")
+    h = history_panel(lua)
+    type_in(lua, "sorted")
+    click(h.sortBtn)
+    names = [r.split("|cff1eff00")[-1].split("|")[0] for r in results(lua)]
+    assert names == ["Sorted 3", "Sorted 4", "Sorted 2", "Sorted 1"], names
+    print("ok test_price_sort_uses_the_newest_price")
+
+
+def test_arrow_keys_move_through_the_price_results():
+    lua = new_runtime()
+    filler_items(lua)
+    load_addon(lua, data=app_data())
+    slash(lua, "price")
+    h = history_panel(lua)
+    type_in(lua, "filler")
+    h.box.scripts.OnArrowPressed(h.box, "DOWN")
+    assert "Filler 00" in h.title.text, h.title.text
+    h.box.scripts.OnArrowPressed(h.box, "UP")
+    assert "Filler 39" in h.title.text and "Filler 39" in results(lua)[-1], h.title.text
+    h.box.scripts.OnArrowPressed(h.box, "LEFT")
+    assert "Filler 39" in h.title.text
+    print("ok test_arrow_keys_move_through_the_price_results")
+
+
 def test_automatic_item_run_is_quiet_until_it_has_news():
     lua = new_runtime()
     load_addon(lua)
@@ -2802,6 +2860,9 @@ if __name__ == "__main__":
     test_price_search_keeps_the_place()
     test_price_search_enter_opens_a_result()
     test_list_filter_ignores_case_of_umlauts()
+    test_search_ignores_case_of_cyrillic()
+    test_price_sort_uses_the_newest_price()
+    test_arrow_keys_move_through_the_price_results()
     test_automatic_item_run_is_quiet_until_it_has_news()
     test_price_compared_with_the_average()
     test_lua51_syntax()

@@ -4,6 +4,10 @@ All notable changes to WoW Tools Forever will be documented in this file.
 
 ## [Unreleased]
 
+- Searching prices with thousands of hits no longer stutters when sorted by price: about five times less work per keystroke.
+- The price search and the list filter ignore the case of Cyrillic names too.
+- The arrow keys in the price search box use the edit box's own arrow key event.
+
 ## [2.10.0] - 2026-12-26
 
 - Read only what changed: picking up an item, a kill or a new zone no longer makes the addon read the whole character (every item tooltip, all spells, all talents) again. Login, a level up and `/wtf sync` still read everything, and the exported data is the same.
