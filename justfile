@@ -38,6 +38,10 @@ store-status:
 release *args:
     @python3 scripts/kit.py release.py "$@"
 
+# Where the addon's own time goes: type /wtf perf on, play, /reload, then e.g. just perf-report --slow 40
+perf-report *args:
+    @uv run scripts/perf_report.py {{args}}
+
 # Files the desktop app writes there are kept; the stubs only fill in when they are missing
 # Copy the addon into the game folder (WOW_FOREVER_DIR overrides the place); then /reload in the game
 install:

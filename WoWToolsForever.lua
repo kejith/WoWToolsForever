@@ -4,6 +4,7 @@
 
 local ADDON_NAME, ns = ...
 local L = ns.L
+local perf = ns.perf -- measures the calls below while /wtf perf is on
 local ADDON_VERSION = C_AddOns and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version") or "?"
 local SCHEMA = 1
 local THROTTLE_SECONDS = 2
@@ -91,11 +92,12 @@ end
 local unfinished = false
 local textRead = {}
 
+-- Tells whether this is the first time.
 local function readTwice(section, id)
     local key = section .. ":" .. tostring(id)
-    if not textRead[key] then
-        textRead[key], unfinished = true, true
-    end
+    if textRead[key] then return false end
+    textRead[key], unfinished = true, true
+    return true
 end
 
 local function itemRecord(link, itemID, count)
@@ -379,7 +381,52 @@ end
 -- Items
 ---------------------------------------------------------------------------------------------------
 
-local function collectEquipment()
+-- What the texts of the equipped gear depend on, besides the level and the skills of the character: the items
+-- themselves (a set counts its pieces) and the oils and poisons on the weapons.
+local function gearKey()
+    local parts = {}
+    for slot = 0, 19 do parts[#parts + 1] = str(try(GetInventoryItemLink, "player", slot)) or "" end
+    local mhHas, _, _, mhID, ohHas, _, _, ohID = try(GetWeaponEnchantInfo)
+    parts[#parts + 1] = tostring(mhHas and num(mhID))
+    parts[#parts + 1] = tostring(ohHas and num(ohID))
+    return table.concat(parts, "|")
+end
+
+-- Brings the durability in the records of the equipped gear up to date, also in the tooltip ("Durability
+-- 30 / 40" in the client's language). False if an item has to be read again: it broke or was repaired from
+-- broken, or its tooltip does not have exactly one such line.
+local function updateDurability(items)
+    for _, rec in ipairs(items) do
+        local cur, max = try(GetInventoryItemDurability, rec.slot)
+        local old = rec.durability
+        if num(cur) and num(max) and old then
+            if cur ~= old[1] or max ~= old[2] then
+                if cur == 0 or old[1] == 0 then return false end
+                local before, line = ("%d / %d"):format(old[1], old[2]), nil
+                for i, text in ipairs(rec.tooltip or {}) do
+                    if text:match("%d+ / %d+") == before then
+                        if line then return false end
+                        line = i
+                    end
+                end
+                if not line then return false end
+                rec.tooltip[line] = rec.tooltip[line]:gsub("%d+ / %d+", ("%d / %d"):format(cur, max), 1)
+                rec.durability = { cur, max }
+            end
+        elseif old or (num(cur) and num(max)) then
+            return false
+        end
+    end
+    return true
+end
+
+local gearRead -- the gearKey() of the last complete read
+
+-- With `check` only the durability is read, as long as the gear is the same.
+local function collectEquipment(_, check)
+    local key, known = gearKey(), WoWToolsForever_Char.equipment
+    if check and key == gearRead and type(known) == "table" and updateDurability(known) then return known end
+    gearRead = nil
     local items = {}
     for slot = 0, 19 do
         local link = try(GetInventoryItemLink, "player", slot)
@@ -396,6 +443,7 @@ local function collectEquipment()
             items[#items + 1] = rec
         end
     end
+    if not unfinished then gearRead = key end
     return items
 end
 
@@ -422,28 +470,53 @@ local function isCharacterBank(key)
     return k:find("bank", 1, true) ~= nil and not k:find("account", 1, true) and not k:find("warband", 1, true)
 end
 
-local function scanContainer(bag)
+-- One item in a bag or the bank. `known` has the records of the last scan by what their texts depend on: an
+-- item found there is not read again, wherever it lies now. `seen` collects them for the next scan; an
+-- item stays out if its texts may still be incomplete, or if it shows a requirement in red: the next skill
+-- point may meet that. A line that changes with time (a cooldown) stays as it was read.
+local UNMET = "ff2020"
+local function containerRecord(bag, slot, info, known, seen)
+    local link = str(info.hyperlink)
+    local durability = num(try(C_Container.GetContainerItemDurability, bag, slot))
+    local key = link and ("%s|%s|%s"):format(link, tostring(info.isBound), tostring(durability))
+    local old = key and known[key]
+    if old then
+        local rec = {}
+        for k, v in pairs(old) do rec[k] = v end
+        rec.slot, rec.count = slot, info.stackCount or 1
+        seen[key] = old
+        return rec
+    end
+    local rec = itemRecord(info.hyperlink, info.itemID, info.stackCount)
+    local complete = rec.quality ~= nil
+    rec.slot = slot
+    rec.bound = info.isBound or nil
+    -- Since 1.12: gear in bags and bank carries its stats and tooltip like equipped gear, so
+    -- the app can rate what the character already owns (the link has the random suffix; the
+    -- item export only knows auction house items by their ID).
+    if isEquippable(info.itemID) then
+        if link and readTwice("bags", link) then complete = false end
+        rec.stats = link and copyPlain(try(C_Item.GetItemStats, link)) or nil
+        rec.tooltip, rec.tipColors = tooltipLines(try(C_TooltipInfo.GetBagItem, bag, slot))
+        if (not rec.tooltip or #rec.tooltip == 0) and link then
+            rec.tooltip, rec.tipColors = tooltipLines(try(C_TooltipInfo.GetHyperlink, link))
+        end
+        for _, color in ipairs(rec.tipColors or {}) do
+            if color == UNMET then complete = false end
+        end
+    end
+    if key and complete then seen[key] = rec end
+    return rec
+end
+
+local function scanContainer(bag, known, seen)
     local size = try(C_Container.GetContainerNumSlots, bag)
     if not num(size) or size == 0 then return nil end
     local items = {}
     for slot = 1, size do
         local info = try(C_Container.GetContainerItemInfo, bag, slot)
         if info and info.itemID then
-            local rec = itemRecord(info.hyperlink, info.itemID, info.stackCount)
-            rec.slot = slot
-            rec.bound = info.isBound or nil
-            -- Since 1.12: gear in bags and bank carries its stats and tooltip like equipped gear, so
-            -- the app can rate what the character already owns (the link has the random suffix; the
-            -- item export only knows auction house items by their ID).
-            if isEquippable(info.itemID) then
-                if str(info.hyperlink) then readTwice("bags", info.hyperlink) end
-                rec.stats = str(info.hyperlink) and copyPlain(try(C_Item.GetItemStats, info.hyperlink)) or nil
-                rec.tooltip, rec.tipColors = tooltipLines(try(C_TooltipInfo.GetBagItem, bag, slot))
-                if (not rec.tooltip or #rec.tooltip == 0) and str(info.hyperlink) then
-                    rec.tooltip, rec.tipColors = tooltipLines(try(C_TooltipInfo.GetHyperlink, info.hyperlink))
-                end
-            end
-            items[#items + 1] = rec
+            items[#items + 1] = containerRecord(bag, slot, info, known, seen)
         end
     end
     return {
@@ -455,27 +528,34 @@ local function scanContainer(bag)
     }
 end
 
-local function collectBags()
+local bagItems = {} -- the items of the last scan, see containerRecord
+
+-- With `check` only the items that are new or changed are read.
+local function collectBags(_, check)
     local ids = bagIDs(isCarriedBag)
     if #ids == 0 then
         for bag = 0, NUM_BAG_SLOTS or 4 do ids[#ids + 1] = bag end
     end
-    local containers = {}
+    local containers, seen = {}, {}
     for _, bag in ipairs(ids) do
-        containers[#containers + 1] = scanContainer(bag)
+        containers[#containers + 1] = scanContainer(bag, check and bagItems or {}, seen)
     end
+    bagItems = seen
     return containers
 end
 
 local bankOpen = false
+local bankItems = {} -- like bagItems
 
 -- Bank contents are only readable while the bank is open; the last scan persists across sessions.
-local function scanBank()
+-- With `check` only the items that are new or changed since then are read.
+local function scanBank(check)
     local db = WoWToolsForever_Char
-    local containers = {}
+    local containers, seen = {}, {}
     for _, bag in ipairs(bagIDs(isCharacterBank)) do
-        containers[#containers + 1] = scanContainer(bag)
+        containers[#containers + 1] = scanContainer(bag, check and bankItems or {}, seen)
     end
+    bankItems = seen
     if #containers > 0 then
         db.bank = { updated = time(), containers = containers }
         db.errors.bank = nil
@@ -543,7 +623,12 @@ end
 local function collectCompletedQuests()
     local ids = try(C_QuestLog.GetAllCompletedQuestIDs)
     if type(ids) ~= "table" then return nil end
-    table.sort(ids)
+    for i = 2, #ids do
+        if ids[i] < ids[i - 1] then
+            table.sort(ids)
+            break
+        end
+    end
     return ids
 end
 
@@ -846,7 +931,7 @@ local function requestTradeSkillScan()
     -- TRADE_SKILL_LIST_UPDATE fires in bursts while the window fills; read once it is quiet.
     C_Timer.After(1, function()
         tradeSkillPending = false
-        local ok, err = pcall(scanTradeSkill)
+        local ok, err = pcall(perf.run, "recipes", scanTradeSkill)
         WoWToolsForever_Char.errors.recipes = (not ok) and tostring(err) or nil
     end)
 end
@@ -1070,7 +1155,8 @@ local SECTIONS = {
     { key = "spellbook", collect = collectSpellbook },
 }
 
--- Sections to read with the next refresh.
+-- Sections to read with the next refresh: true reads all of it, "check" only what changed since the last read,
+-- where the section can tell (equipment, bags).
 local stale = {}
 local bookHaste -- the spell haste the cast times of the spellbook were read with
 
@@ -1080,28 +1166,31 @@ local function storeCharacter(db, character)
     if character.stats.spellHaste ~= bookHaste then stale.spellbook = true end
 end
 
--- Reads the stale sections. One that fails keeps its previous data and records the error for the server
--- to report; it stays stale, like one that is unfinished, so the next refresh tries it again.
-local function refresh(evenIfOpen)
-    local db = WoWToolsForever_Char
-    for _, section in ipairs(SECTIONS) do
-        local key = section.key
-        if stale[key] then
-            stale[key], unfinished = nil, false
-            local ok, result = pcall(section.collect, evenIfOpen)
-            if not ok or result == nil then
-                db.errors[key] = ok and "no data returned" or tostring(result)
-                unfinished = true
-            elseif key == "character" then
-                storeCharacter(db, result)
-            else
-                db[key], db.errors[key] = result, nil
-                if key == "spellbook" then bookHaste = db.character and db.character.stats.spellHaste end
-            end
-            if unfinished then stale[key] = true end
-        end
+-- Reads a stale section. One that fails keeps its previous data and records the error for the server to
+-- report; it stays stale, like one that is unfinished, so the next refresh tries it again.
+local function readSection(section, evenIfOpen)
+    local db, key = WoWToolsForever_Char, section.key
+    local how = stale[key]
+    stale[key], unfinished = nil, false
+    local ok, result = pcall(perf.run, key, section.collect, evenIfOpen, how == "check")
+    if not ok or result == nil then
+        db.errors[key] = ok and "no data returned" or tostring(result)
+        stale[key] = how
+        return
     end
-    if bankOpen then pcall(scanBank) end
+    if key == "character" then
+        storeCharacter(db, result)
+    else
+        db[key], db.errors[key] = result, nil
+        if key == "spellbook" then bookHaste = db.character and db.character.stats.spellHaste end
+    end
+    -- What is unfinished counts as changed, so a check reads it again.
+    if unfinished then stale[key] = "check" end
+end
+
+-- Says when and by whom the data was read.
+local function stamp()
+    local db = WoWToolsForever_Char
     local version, build, _, interface = GetBuildInfo()
     db.schema = SCHEMA
     db.updated = time()
@@ -1114,24 +1203,53 @@ local function markAll()
     for _, section in ipairs(SECTIONS) do stale[section.key] = true end
 end
 
+local pending, dirty = false, false
+local pass -- the refresh under way: { at = the section it has come to }
+
 -- Everything at once, for a sync: also the reputation below collapsed headers while its panel is open.
 local function snapshot()
+    pass = nil
     markAll()
-    refresh(true)
+    perf.run("snapshot", function()
+        for _, section in ipairs(SECTIONS) do readSection(section, true) end
+        if bankOpen then pcall(perf.run, "bank", scanBank) end
+        stamp()
+    end)
 end
-
-local pending, dirty = false, false
 
 local function inCombat()
     return InCombatLockdown() or UnitAffectingCombat("player")
 end
 
+-- Reads the next stale section and leaves the others to the next frames: all in one frame would be a stutter.
+local function step(this)
+    if pass ~= this then return end
+    -- Combat makes many values secret; PLAYER_REGEN_ENABLED requests the rest.
+    if inCombat() then
+        pass, dirty = nil, true
+        return
+    end
+    local section
+    repeat
+        this.at = this.at + 1
+        section = SECTIONS[this.at]
+    until not section or stale[section.key]
+    if section then
+        readSection(section)
+        stamp()
+        C_Timer.After(0, function() perf.run("refresh", step, this) end)
+        return
+    end
+    pass = nil
+    if bankOpen then pcall(perf.run, "bank", scanBank, true) end
+end
+
 local function runPending()
     pending = false
-    -- Combat makes many values secret; PLAYER_REGEN_ENABLED re-requests the snapshot.
     if inCombat() then return end
     dirty = false
-    refresh()
+    pass = { at = 0 } -- takes over what an earlier one has not read yet
+    perf.run("refresh", step, pass)
 end
 
 -- Buffs and stats change far more often than anything else and the file is only written on /reload or logout:
@@ -1154,17 +1272,19 @@ end
 local function requestLight()
     if lightPending then return end
     lightPending = true
-    C_Timer.After(LIGHT_SECONDS, runLight)
+    C_Timer.After(LIGHT_SECONDS, perf.wrap("light", runLight))
 end
 
 -- `sections` are the keys an event affects, or "all". The character and the currencies are cheap and
--- depend on nearly everything, so every refresh reads them.
-local function requestRefresh(sections)
+-- depend on nearly everything, so every refresh reads them. With `check` the sections only read what changed.
+local function requestRefresh(sections, check)
     if sections == "all" then
         markAll()
     else
         stale.character, stale.currencies = true, true
-        for _, key in ipairs(sections) do stale[key] = true end
+        for _, key in ipairs(sections) do
+            if stale[key] ~= true then stale[key] = check and "check" or true end
+        end
     end
     dirty = true
     if not pending then
@@ -1213,27 +1333,25 @@ local function itemInfoRecord(itemID)
     return rec
 end
 
--- Item IDs Auctionator saw in its scans of the last AH_RECENT_DAYS days. Auctionator decodes its price
--- database on login, so this needs no generated file and no game restart.
+-- The keys of Auctionator's price database, and a function that turns one into the item ID if Auctionator saw
+-- the item in its scans of the last AH_RECENT_DAYS days. Auctionator decodes the database on login, so this
+-- needs no generated file and no game restart.
 local function auctionatorItems()
     local database = Auctionator and Auctionator.Database
     local db = database and database.db
     local day0 = Auctionator and Auctionator.Constants and Auctionator.Constants.SCAN_DAY_0
     if type(db) ~= "table" or not day0 then return nil end
     local cutoff = math.floor((time() - day0) / 86400) - AH_RECENT_DAYS + 1
-    local ids = {}
-    for key, data in pairs(db) do
-        local id = tonumber(key)
-        if id and type(data) == "table" then
-            for day in pairs(data.h or {}) do
-                if (tonumber(day) or 0) >= cutoff then
-                    ids[#ids + 1] = id
-                    break
-                end
+    local keys = {}
+    for key in pairs(db) do keys[#keys + 1] = key end
+    return keys, function(key)
+        local id, data = tonumber(key), db[key]
+        if id and type(data) == "table" and type(data.h) == "table" then
+            for day in pairs(data.h) do
+                if (tonumber(day) or 0) >= cutoff then return id end
             end
         end
     end
-    return ids
 end
 
 -- Names and tooltips are in the language of the client, so the export starts over when the build or the
@@ -1303,12 +1421,12 @@ local function startItemRun(opts)
         if not opts.quiet then say("itemsRunning", itemRun.done, itemRun.total) end
         return
     end
-    local source, ids = "auctionator", opts.items
-    if type(ids) == "table" then
+    local source, keys, itemOf = "auctionator", opts.items, nil
+    if type(keys) == "table" then
         source = "app"
     else
-        ids = auctionatorItems()
-        if not ids then
+        keys, itemOf = auctionatorItems()
+        if not keys then
             if not opts.quiet then
                 say("noAuctionator")
             end
@@ -1324,16 +1442,20 @@ local function startItemRun(opts)
             run.total = run.total + 1
         end
     end
-    for _, id in ipairs(ids) do add(id) end
-    for _, id in ipairs(EXTRA_ITEMS) do add(id) end
     itemRun = run
-    if run.total == 0 then
-        run.ticker = { Cancel = function() end }
-        finishItemRun()
-        return
-    end
-    run.ticker = C_Timer.NewTicker(ITEM_TICK, itemTick)
-    if not opts.quiet then say("itemsStart", run.total, source) end
+    -- The database has thousands of items: looking through it takes several frames.
+    ns.spread("itemRun", keys, function(key)
+        if itemOf then add(itemOf(key)) else add(key) end
+    end, function()
+        for _, id in ipairs(EXTRA_ITEMS) do add(id) end
+        if run.total == 0 then
+            run.ticker = { Cancel = function() end }
+            finishItemRun()
+            return
+        end
+        run.ticker = C_Timer.NewTicker(ITEM_TICK, perf.wrap("itemTick", itemTick))
+        if not opts.quiet then say("itemsStart", run.total, source) end
+    end)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -1400,6 +1522,8 @@ local REFRESH_EVENTS = {
     PLAYER_GUILD_UPDATE = {},
     UPDATE_SHAPESHIFT_FORM = {},
 }
+-- These come all the time, mostly for one item or a bit of durability: no need to read every tooltip again.
+local CHECK_EVENTS = { BAG_UPDATE_DELAYED = true, UNIT_INVENTORY_CHANGED = true, UPDATE_INVENTORY_DURABILITY = true }
 for event in pairs(REFRESH_EVENTS) do register(event) end
 for _, event in ipairs({ "ADDON_LOADED", "PLAYER_REGEN_ENABLED", "AUCTION_HOUSE_CLOSED",
                          "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED",
@@ -1426,11 +1550,13 @@ local function initSavedVariables()
 end
 
 local enteredWorld = false
+local itemRunQueued = false
 
-frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
+frame:SetScript("OnEvent", perf.events("export", function(_, event, arg1, arg2, arg3)
     if event == "ADDON_LOADED" then
         if arg1 == ADDON_NAME then
             initSavedVariables()
+            perf.init()
             frame:UnregisterEvent("ADDON_LOADED")
         end
     elseif not WoWToolsForever_Char then
@@ -1445,21 +1571,26 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if dirty then requestRefresh({}) else requestLight() end
     elseif event == "AUCTION_HOUSE_CLOSED" then
         -- Auctionator has just stored the scan; read the items it found that are not in the export yet.
-        if WoWToolsForever_Account.autoItems then
-            C_Timer.After(1, function() startItemRun({ quiet = true }) end)
+        -- The event can come twice for one visit.
+        if WoWToolsForever_Account.autoItems and not itemRunQueued then
+            itemRunQueued = true
+            C_Timer.After(1, function()
+                itemRunQueued = false
+                perf.run("itemRun", startItemRun, { quiet = true })
+            end)
         end
     elseif event == "BANKFRAME_OPENED" then
         bankOpen = true
-        pcall(scanBank)
-        requestRefresh({ "bags" }) -- rescans once the bank tabs have loaded
+        pcall(perf.run, "bank", scanBank)
+        requestRefresh({ "bags" }, true) -- rescans once the bank tabs have loaded
     elseif event == "BANKFRAME_CLOSED" then
         bankOpen = false
     elseif event == "PLAYERBANKSLOTS_CHANGED" then
-        if bankOpen then requestRefresh({ "bags" }) end
+        if bankOpen then requestRefresh({ "bags" }, true) end
     elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" then
         requestTradeSkillScan()
     elseif event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
-        pcall(scanMerchant)
+        pcall(perf.run, "merchant", scanMerchant)
     elseif event == "UPDATE_FACTION" and readingReputation then
         return -- the addon itself expands and collapses headers right now
     elseif event == "UPDATE_FACTION" and headersToggled and GetTime() - headersToggled < 1 then
@@ -1475,11 +1606,11 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if event == "CURRENCY_DISPLAY_UPDATE" then pcall(trackCurrency, arg1, arg3) end
         if event == "PLAYER_ENTERING_WORLD" and not enteredWorld then
             enteredWorld = true
-            C_Timer.After(3, runAppRequest)
+            C_Timer.After(3, perf.wrap("appRequest", runAppRequest))
         end
-        requestRefresh(REFRESH_EVENTS[event])
+        requestRefresh(REFRESH_EVENTS[event], CHECK_EVENTS[event])
     end
-end)
+end))
 
 ---------------------------------------------------------------------------------------------------
 -- Slash command
@@ -1514,6 +1645,8 @@ SlashCmdList.WOWTOOLSFOREVER = function(msg)
     elseif cmd == "auto" then
         if arg == "on" or arg == "off" then WoWToolsForever_Account.autoItems = arg == "on" end
         say("autoState", WoWToolsForever_Account.autoItems and L.on or L.off)
+    elseif cmd == "perf" then
+        perf.command(arg)
     elseif cmd == "status" then
         local function at(t, fmt) return t and date(fmt or "%Y-%m-%d %H:%M", t) end
         print(L.statusSnapshot:format(ADDON_VERSION, at(db.updated, "%Y-%m-%d %H:%M:%S") or L.never))
@@ -1544,7 +1677,7 @@ SlashCmdList.WOWTOOLSFOREVER = function(msg)
         ns.commands[cmd](raw) -- the window and its switches, Lists.lua
     else
         for _, key in ipairs({ "helpShow", "helpSync", "helpItems", "helpAuto", "helpStatus", "helpPrice", "helpLists",
-                               "helpTips", "helpAH", "helpMinimap", "helpSettings", "helpCapture", "helpRecipes", "helpPayouts" }) do
+                               "helpTips", "helpAH", "helpMinimap", "helpSettings", "helpCapture", "helpPerf", "helpRecipes", "helpPayouts" }) do
             say(key)
         end
     end

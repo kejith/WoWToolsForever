@@ -36,6 +36,7 @@ Auctionator is optional. The item export needs it, because it reads the items fr
 | `/wtf tips on\|off` | lines from the app in item tooltips (default: on) |
 | `/wtf ah on\|off` | open the lists together with the auction house (default: on) |
 | `/wtf minimap on\|off` | show or hide the minimap icon (default: on) |
+| `/wtf perf [on\|off\|reset]` | performance log: how long each part of the addon takes (default: off) |
 | `/wtf settings` | open the addon's page in the game's options |
 
 ## Minimap icon
@@ -106,7 +107,7 @@ Auctionator keeps 21 days by default (its option "price history days"). The name
 | --- | --- | --- |
 | `WoWToolsForever_Char` | per character, `WTF\Account\<account>\<realm>\<name>\SavedVariables\WoWToolsForever.lua` | `character` (level, gold, zone, stats; mana regeneration of the character sheet, spell haste and active buffs), `equipment` with tooltips, `bags`, `bank` (armor and weapons in bags and bank carry their stats and tooltip like equipped gear, every item its class, subclass and binding), `quests`, `completedQuests`, `reputation`, `skills`, `talents` (with description and tooltip of the learned rank), `spellbook` (every learned spell with rank line, description, cost, cast time and cooldown; future level-gated spells, guild and off-spec pages are left out), `currencies`, `recipes` per profession, `errors`, `client` (`version`, `build`, `interface`, `locale`), `addon.version`, `updated` |
 | `WoWToolsForever_Items` | account, `WTF\Account\<account>\SavedVariables\WoWToolsForever.lua` | item export: `items[id] = {name, quality, ilvl, reqLevel, equipLoc, classID, subclassID, bind, stats, tooltip, tipColors}`, incremental per client build and language (`build`, `locale`) |
-| `WoWToolsForever_Account` | account, same file | `autoItems`, `lastRequest`, `vendor[itemID]` (vendor prices in copper), `payouts` (measured content of coin pouches, Merchant's Favor per trade crate), `appData` (which `AppData.lua` the game loaded), `ui` (settings, position, size of the list window and minimap icon) |
+| `WoWToolsForever_Account` | account, same file | `autoItems`, `lastRequest`, `vendor[itemID]` (vendor prices in copper), `payouts` (measured content of coin pouches, Merchant's Favor per trade crate), `appData` (which `AppData.lua` the game loaded), `ui` (settings, position, size of the list window and minimap icon), `perf` (performance log of the last five sessions, only after `/wtf perf on`) |
 
 Limits:
 
@@ -141,6 +142,8 @@ The game has its own API, so a change still needs a look in the game. The widget
 The window uses a custom dark stone theme (1px pixel-aligned borders, flat underline tabs, flat buttons, thin scrollbars, cropped icons with 1px quality frames) without relying on Blizzard panel templates. The magnifier atlas (`common-search-magnifyingglass`) is looked up via `C_Texture.GetAtlasInfo` first and falls back to an icon texture.
 
 `WoWToolsForever.lua` is the export, `Lists.lua` the window, tooltips and shopping lists, `History.lua` the Prices tab, and `Minimap.lua` the minimap icon.
+
+`Perf.lua` finds out what makes the addon slow. Turn it on with `/wtf perf on`, play, `/reload`, then run `just perf-report`: calls, average and longest time per part, and what the slow frames were busy with. The frame counts stand next to those of the game's own profiler, so unmeasured work shows. New background work belongs into `perf.run`, `perf.wrap` or `perf.events`. Work on a long list goes through `ns.spread` (`Spread.lua`), which gives each frame about 2 ms of it.
 
 Texts live in `Locales.lua`. English is the default; a language only lists what it translates. To add a language, add a block for its `GetLocale()` code.
 

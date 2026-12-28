@@ -19,6 +19,8 @@ AppRequest.lua
 AppData.lua
 SyncHistory.lua
 Locales.lua
+Perf.lua
+Spread.lua
 WoWToolsForever.lua
 ListsData.lua
 ListsUI.lua

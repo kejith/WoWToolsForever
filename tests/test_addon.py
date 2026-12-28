@@ -57,7 +57,7 @@ frames, postCalls, reloaded, modified = {}, {}, false, false
 
 function print(...) printed[#printed + 1] = table.concat({...}, " ") end
 function GetTime() return now end
-function time() return clock + now end
+function time() return clock + math.floor(now) end
 date = os.date
 function strtrim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 function GetLocale() return locale end
@@ -68,7 +68,8 @@ function UnitAffectingCombat() return combat end
 SlashCmdList = {}
 
 C_Timer = {
-  After = function(delay, fn) timers[#timers + 1] = { at = now + delay, fn = fn } end,
+  -- Never in the same frame, like the client; a frame takes 10 ms.
+  After = function(delay, fn) timers[#timers + 1] = { at = now + math.max(delay, 0.01), fn = fn } end,
   NewTicker = function(delay, fn)
     local t = { at = now + delay, fn = fn, every = delay, Cancel = function(self) self.cancelled = true end }
     timers[#timers + 1] = t
@@ -822,8 +823,9 @@ def test_refresh_reads_what_changed():
         "'UPDATE_SHAPESHIFT_FORM'": set(),
         "'BAG_UPDATE_DELAYED'": {"bags"},
         "'PLAYER_EQUIPMENT_CHANGED', 1, false": {"equipment", "bags", "skills"},
-        "'UNIT_INVENTORY_CHANGED', 'player'": {"equipment"},
-        "'UPDATE_INVENTORY_DURABILITY'": {"equipment"},
+        # The same gear: only its durability is looked at (test_unchanged_items_are_not_read_again).
+        "'UNIT_INVENTORY_CHANGED', 'player'": set(),
+        "'UPDATE_INVENTORY_DURABILITY'": set(),
         "'QUEST_LOG_UPDATE'": {"quests", "completedQuests"},
         "'QUEST_TURNED_IN', 11, 0, 0": {"quests", "completedQuests"},
         "'UPDATE_FACTION'": {"reputation"},
@@ -866,6 +868,291 @@ def test_refresh_reads_what_changed():
     lua.execute("C_QuestLog.GetInfo = questInfo")
     assert "quests" in reread(lua, "'PLAYER_MONEY'") and char(lua)["errors"] == {}
     print("ok test_refresh_reads_what_changed")
+
+
+# Counts the tooltips read from the client, and lets the hat and the boots show their durability.
+TOOLTIP_READS = r"""
+worn, reads = { 30, 40 }, { gear = 0, bags = 0 }
+function GetInventoryItemDurability(slot) if slot == 1 then return worn[1], worn[2] end end
+local gear, bag = C_TooltipInfo.GetInventoryItem, C_TooltipInfo.GetBagItem
+C_TooltipInfo.GetInventoryItem = function(...)
+  reads.gear = reads.gear + 1
+  local tip = gear(...)
+  if not noLine then table.insert(tip.lines, { leftText = ("Haltbarkeit %d / %d"):format(worn[1], worn[2]) }) end
+  return tip
+end
+C_TooltipInfo.GetBagItem = function(...) reads.bags = reads.bags + 1 return bag(...) end
+bagDurability = 20
+C_Container.GetContainerItemDurability = function(bag, slot)
+  if containers[bag].slots[slot][1] == 1003 then return bagDurability, 20 end
+end
+function readsOf(event, ...)
+  reads.gear, reads.bags = 0, 0
+  fire(event, ...)
+  advance(3)
+  return reads.gear, reads.bags
+end
+"""
+
+
+def test_unchanged_items_are_not_read_again():
+    lua = new_runtime()
+    lua.execute(TOOLTIP_READS)
+    load_addon(lua)
+    lua.execute("readsOf('PLAYER_MONEY')")  # the second read of texts that may have come late
+    reads = lambda event: tuple(lua.eval(f"{{ readsOf({event}) }}").values())
+    hat = lambda: char(lua)["equipment"][0]
+    backpack = lambda: {i["slot"]: i for i in char(lua)["bags"][0]["items"]}
+
+    # Wear changes the number and the line of the tooltip, without a look at the tooltip.
+    lua.execute("worn[1] = 29")
+    assert reads("'UPDATE_INVENTORY_DURABILITY'") == (0, 0)
+    assert hat()["durability"] == [29, 40] and hat()["tooltip"][-1] == "Haltbarkeit 29 / 40", hat()
+    assert reads("'UNIT_INVENTORY_CHANGED', 'player'") == (0, 0)
+    # Broken gear looks different, and so does repaired gear; other events read it as before.
+    for event, value in (("'UPDATE_INVENTORY_DURABILITY'", 0), ("'UPDATE_INVENTORY_DURABILITY'", 40),
+                         ("'LEARNED_SPELL_IN_SKILL_LINE', 686, 1, false", 40)):
+        lua.execute(f"worn[1] = {value}")
+        assert reads(event)[0] == 1 and hat()["durability"] == [value, 40], (event, value)
+    # An oil on the weapon and other gear are read, and the new gear once more because its text may be late.
+    lua.execute("function GetWeaponEnchantInfo() return true, 1200000, 0, 2628 end")
+    assert reads("'UNIT_INVENTORY_CHANGED', 'player'")[0] == 1
+    lua.execute("""function GetInventoryItemLink(_, slot) if slot == 1 then return link(1003) end end""")
+    assert [reads("'UNIT_INVENTORY_CHANGED', 'player'")[0] for _ in range(3)] == [1, 1, 0]
+    # A tooltip without that line is read again instead of keeping a wrong number.
+    lua.execute("noLine = true")
+    assert reads("'LEARNED_SPELL_IN_SKILL_LINE', 686, 1, false")[0] == 1
+    lua.execute("worn[1] = 39")
+    assert reads("'UPDATE_INVENTORY_DURABILITY'")[0] == 1 and hat()["durability"] == [39, 40]
+
+    # Bags: a changed stack or an item moved to another slot reads no tooltip.
+    before = backpack()[4]
+    assert reads("'BAG_UPDATE_DELAYED'") == (0, 0)
+    lua.execute("local s = containers[0].slots; s[1][2] = 21; s[9], s[4] = s[4], nil")
+    assert reads("'BAG_UPDATE_DELAYED'") == (0, 0)
+    bag = backpack()
+    assert bag[1]["count"] == 21 and 4 not in bag and bag[9] == {**before, "slot": 9}, bag
+    # A new item is read, and once more with the next refresh; the boots beside it are not.
+    lua.execute("containers[0].slots[5] = { 1001, 1 }")
+    assert [reads(e)[1] for e in ("'BAG_UPDATE_DELAYED'", "'PLAYER_MONEY'", "'PLAYER_MONEY'")] == [1, 1, 0]
+    # Two of the same item, worn boots, and everything after a level up.
+    lua.execute("containers[0].slots[6] = { 1001, 1 }")
+    assert reads("'BAG_UPDATE_DELAYED'")[1] == 0 and backpack()[6]["tooltip"] == backpack()[5]["tooltip"]
+    lua.execute("bagDurability = 19")
+    assert reads("'BAG_UPDATE_DELAYED'")[1] == 1
+    assert reads("'PLAYER_LEVEL_UP', 47") == (1, 3)
+    # A requirement in red may be met any time, so such an item is read every time.
+    lua.execute("""
+        local plain = C_TooltipInfo.GetBagItem
+        C_TooltipInfo.GetBagItem = function(bag, slot)
+          local tip = plain(bag, slot)
+          if slot == 9 then table.insert(tip.lines, { leftText = "Requires Swords", leftColor = { r = 1, g = 0.125, b = 0.125 } }) end
+          return tip
+        end
+        bagDurability = 18""")
+    assert [reads("'BAG_UPDATE_DELAYED'")[1] for _ in range(3)] == [1, 1, 1]
+    # A check that comes with a full read does not weaken it.
+    lua.execute("fire('PLAYER_EQUIPMENT_CHANGED', 1, false)")
+    assert reads("'BAG_UPDATE_DELAYED'") == (1, 3)
+    print("ok test_unchanged_items_are_not_read_again")
+
+
+def test_refresh_reads_one_section_per_frame():
+    lua = new_runtime()
+    lua.execute("""
+        sections = {} -- which sections were read at which time
+        local function note(where, name, key)
+          local fn = where[name]
+          where[name] = function(...) sections[#sections + 1] = { key, GetTime() } return fn(...) end
+        end
+        note(_G, "GetXPExhaustion", "character")
+        note(_G, "GetInventoryItemDurability", "equipment")
+        note(C_Container, "GetBagName", "bags")
+        note(C_QuestLog, "GetAllCompletedQuestIDs", "completedQuests")
+        note(C_SpellBook, "GetNumSpellBookSkillLines", "spellbook")""")
+    load_addon(lua)
+
+    def frames():
+        out = {}
+        for key, at in lua_to_py(lua.globals().sections):
+            out.setdefault(round(at, 3), set()).add(key)
+        lua.execute("sections = {}")
+        return list(out.values())
+
+    everything = {"character", "equipment", "bags", "completedQuests", "spellbook"}
+    first = frames()
+    assert all(len(f) == 1 for f in first) and set().union(*first) == everything, first
+    # A fight that starts in between stops it; the rest follows after the fight.
+    lua.execute("fire('PLAYER_LEVEL_UP', 47); advance(2.005)")
+    lua.execute("combat = true; advance(5)")
+    began = frames()
+    assert began == [{"character"}], began
+    lua.execute("combat = false; fire('PLAYER_REGEN_ENABLED'); advance(3)")
+    assert set().union(*frames()) == everything
+    # An event for a section that was just read is not lost.
+    lua.execute("fire('PLAYER_LEVEL_UP', 47); advance(2.035); fire('BAG_UPDATE_DELAYED'); advance(3)")
+    assert [f for f in frames() if f == {"character"}] == [{"character"}] * 2
+    # A sync reads everything at once: the UI reloads right after it.
+    lua.execute("fire('PLAYER_LEVEL_UP', 47); advance(2.005); sections = {}")
+    slash(lua, "sync")
+    assert frames() == [everything]
+    lua.execute("advance(5)")
+    assert frames() == []
+    print("ok test_refresh_reads_one_section_per_frame")
+
+
+def test_long_lists_take_several_frames():
+    lua = new_runtime()
+    ns = load_addon(lua)
+    lua.globals().spread = ns.spread
+    # Without a clock 500 items a frame, with one as many as fit into 2 ms; the order stays.
+    lua.execute("""
+        list, seen, doneAt = {}, {}, nil
+        for i = 1, 1200 do list[i] = i end
+        function run(now)
+          seen, doneAt = {}, nil
+          spread("test", list, function(i) seen[#seen + 1] = i end, function() doneAt = #seen end, now)
+        end
+        run()""")
+    assert lua.eval("#seen") == 500 and lua.eval("doneAt") is None
+    lua.execute("advance(1)")
+    assert lua.eval("doneAt") == 1200 and lua.eval("seen[1200]") == 1200
+    lua.execute("run(true)")
+    assert lua.eval("doneAt") == 1200
+    lua.execute("list = {} run()")
+    assert lua.eval("doneAt") == 0
+
+    # A big scan: both consumers find every item, and a visit to the auction house that ends twice reads it once.
+    lua = new_runtime()
+    lua.execute("""
+        local entry = Auctionator.Database.db["1001"]
+        for id = 10001, 11700 do
+          items[id] = { name = "Trinket " .. id, equipLoc = "INVTYPE_TRINKET", classID = 4, loaded = true }
+          Auctionator.Database.db[tostring(id)] = entry
+        end""")
+    lua.globals().ns = load_addon(lua, data=app_data())
+    slash(lua, "price trinket")
+    h = history_panel(lua)
+    lua.execute("advance(1)")
+    assert h.status.text.startswith("1700 "), h.status.text
+    slash(lua, "price 10001")
+    labels = lambda: [h.plot.labels["items"][i].text for i in range(1, h.plot.labels.used + 1)]
+    shown = labels()
+    lua.execute("""
+        started = {}
+        local spread = ns.spread
+        ns.spread = function(label, ...) started[#started + 1] = label return spread(label, ...) end
+        items[11701] = { name = "Trinket 11701", equipLoc = "INVTYPE_TRINKET", classID = 4, loaded = true }
+        Auctionator.Database.db["11701"] = { m = 5, h = { ["108"] = 5 } }
+        fire("AUCTION_HOUSE_CLOSED"); fire("AUCTION_HOUSE_CLOSED"); advance(60)""")
+    # The plot of an item without a price today goes on to the new scan day, which the list finds late.
+    late = labels()
+    slash(lua, "price 10001")
+    assert late == labels() and late != shown, (shown, late)
+    slash(lua, "price trinket")
+    assert h.status.text.startswith("1701 "), h.status.text
+    assert sorted(lua_to_py(lua.globals().started)) == ["history.index", "itemRun"]
+    export = lua_to_py(lua.globals().WoWToolsForever_Items)
+    assert export["lastRun"]["total"] == 1703 and 11701 in export["items"], export["lastRun"]
+    print("ok test_long_lists_take_several_frames")
+
+
+def test_performance_log():
+    import importlib.util
+    import tempfile
+
+    # A clock that only moves while the addon works: reading the bags takes 6 ms, the quests 3 ms.
+    cost = """
+        ms, native = 0, 40
+        function debugprofilestop() return ms end
+        local bags, quests = C_Container.GetContainerNumSlots, C_QuestLog.GetNumQuestLogEntries
+        C_Container.GetContainerNumSlots = function(bag) if bag == 0 then ms = ms + 6 end return bags(bag) end
+        C_QuestLog.GetNumQuestLogEntries = function() ms = ms + 3 return quests() end
+        Enum.AddOnProfilerMetric = { CountTimeOver1Ms = 5, CountTimeOver5Ms = 6, CountTimeOver10Ms = 7 }
+        C_AddOnProfiler = { GetAddOnMetric = function(name, metric)
+          assert(name == "WoWToolsForever")
+          return metric == 6 and native or 0
+        end }"""
+
+    # Off: nothing is recorded, not even after a reload.
+    lua = new_runtime()
+    lua.execute(cost)
+    load_addon(lua)
+    lua.execute("fire('BAG_UPDATE_DELAYED'); advance(3); fire('PLAYER_LOGOUT')")
+    assert "perf" not in account(lua)
+
+    # On: from now on, and again after the next login.
+    slash(lua, "perf on")
+    lua.execute("fire('BAG_UPDATE_DELAYED'); fire('QUEST_LOG_UPDATE'); native = 42; advance(3); fire('BAG_UPDATE_DELAYED'); advance(3)")
+    lua.execute("fire('PLAYER_LOGOUT')")
+    s = account(lua)["perf"]["sessions"][0]
+    assert s["labels"]["bags"] == {"n": 2, "sum": 12, "max": 6, "over1": 2, "over5": 2, "over10": 0}, s["labels"]
+    assert s["labels"]["refresh"]["sum"] == 15 and s["labels"]["quests"]["sum"] == 3
+    assert s["labels"]["export.BAG_UPDATE_DELAYED"]["n"] == 2
+    # A frame counts once, however deep its measurements are nested.
+    assert s["frames"]["sum"] == 15 and s["frames"]["max"] == 6 and s["frames"]["over5"] == 2, s["frames"]
+    assert [f["what"] for f in s["slow"]] == ["refresh 6.0 (bags 6.0)"] * 2, s["slow"]
+    assert s["native"] == {"over1": 0, "over5": 2, "over10": 0} and s["secs"] == 6
+
+    # Several measurements next to each other in one frame add up; one that fails does not disturb the rest.
+    ns = load_addon(lua)
+    assert len(account(lua)["perf"]["sessions"]) == 2
+    slash(lua, "perf reset")
+    lua.globals().perf = ns.perf
+    lua.execute("""
+        local function work(n) return function(...) ms = ms + n return ... end end
+        advance(1)
+        a, b, c = perf.run("one", work(4), 1, nil, 3)
+        failed = not pcall(perf.run, "bad", function() perf.run("inner", work(2)) error("boom") end)
+        perf.run("two", work(1))
+        fire("PLAYER_LOGOUT")""")
+    assert lua.eval("a == 1 and b == nil and c == 3 and failed")
+    s = account(lua)["perf"]["sessions"][0]
+    assert s["slow"][0]["what"] == "one 4.0, inner 2.0, two 1.0" and s["frames"]["n"] == 1 and "bad" not in s["labels"], s
+
+    # Limits: five sessions, 200 slow frames.
+    lua.execute("for _ = 1, 250 do advance(1) perf.run('slow', function() ms = ms + 7 end) end")
+    for _ in range(6):
+        load_addon(lua)
+    sessions = account(lua)["perf"]["sessions"]
+    assert len(sessions) == 5
+    slash(lua, "perf reset")
+    ns = load_addon(lua)
+    lua.globals().perf = ns.perf
+    lua.execute("for _ = 1, 250 do advance(1) perf.run('slow', function() ms = ms + 7 end) end fire('PLAYER_LOGOUT')")
+    s = account(lua)["perf"]["sessions"][0]
+    assert len(s["slow"]) == 200 and s["labels"]["slow"]["n"] == 250
+
+    # The chat report, and the script that reads the saved file.
+    lua.execute("printed = {}")
+    slash(lua, "perf")
+    out = printed(lua)
+    assert "performance log is on" in out[0] and "251 frames over 5 ms" in out[1] and "slow: 250x, average 7.00 ms" in out[2], out
+    spec = importlib.util.spec_from_file_location("perf_report", os.path.join(ROOT, "scripts", "perf_report.py"))
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "WoWToolsForever.lua")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("""WoWToolsForever_Account = { perf = { on = true, sessions = { { started = 1, secs = 60, build = 1,
+                labels = { bags = { n = 1, sum = 6, max = 6, over1 = 1, over5 = 1, over10 = 0 } },
+                frames = { n = 1, sum = 6, max = 6, over1 = 1, over5 = 1, over10 = 0 },
+                slow = { { t = 2, ms = 6, what = "bags 6.0" } } } } } }""")
+        saved = script.load(path)
+        assert saved[0]["labels"]["bags"]["sum"] == 6
+        script.show(saved[0], 5)
+
+    # Turning it off keeps what was measured and records nothing more.
+    slash(lua, "perf off")
+    lua.execute("perf.run('later', function() ms = ms + 7 end); fire('PLAYER_LOGOUT')")
+    saved = account(lua)["perf"]
+    assert "on" not in saved and "later" not in saved["sessions"][0]["labels"]
+    # A client without the clock says so instead of recording nothing in silence.
+    lua = new_runtime()
+    load_addon(lua)
+    slash(lua, "perf on")
+    assert "no clock" in printed(lua)[-1] and "on" not in account(lua).get("perf", {})
+    print("ok test_performance_log")
 
 
 def test_partial_refreshes_equal_a_full_snapshot():
@@ -1520,9 +1807,9 @@ def test_slash_toggles_the_window():
     assert not window(lua).shown and len(printed(lua)) == before, "no help text in the chat"
     slash(lua, "help")
     out = printed(lua)[before:]
-    assert not window(lua).shown and len(out) == 14 and out[0].split("|r ")[1].startswith("/wtf - open or close"), out
+    assert not window(lua).shown and len(out) == 15 and out[0].split("|r ")[1].startswith("/wtf - open or close"), out
     slash(lua, "nonsense")
-    assert len(printed(lua)) == before + 28, "an unknown command shows the help"
+    assert len(printed(lua)) == before + 30, "an unknown command shows the help"
     print("ok test_slash_toggles_the_window")
 
 
@@ -2825,6 +3112,10 @@ if __name__ == "__main__":
     test_stats_in_an_instance()
     test_combat_and_bank()
     test_refresh_reads_what_changed()
+    test_unchanged_items_are_not_read_again()
+    test_refresh_reads_one_section_per_frame()
+    test_long_lists_take_several_frames()
+    test_performance_log()
     test_partial_refreshes_equal_a_full_snapshot()
     test_reputation_leaves_the_panel_alone()
     test_payouts()

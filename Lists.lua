@@ -1390,7 +1390,7 @@ local function hookTooltips()
     end
     if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
-            if wanted(tooltip) and type(data) == "table" then pcall(addTipLines, tooltip, num(data.id)) end
+            if wanted(tooltip) and type(data) == "table" then pcall(ns.perf.run, "tooltip", addTipLines, tooltip, num(data.id)) end
         end)
         return
     end
@@ -1460,7 +1460,7 @@ end
 
 local function auctionHouseChanged()
     refreshSearchButtons()
-    C_Timer.After(0.1, refreshSearchButtons)
+    C_Timer.After(0.1, ns.perf.wrap("lists.buttons", refreshSearchButtons))
 end
 
 local events = CreateFrame("Frame")
@@ -1473,7 +1473,7 @@ for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "AUCTION_HOUSE
     end
 end
 
-events:SetScript("OnEvent", function(_, event)
+events:SetScript("OnEvent", ns.perf.events("lists", function(_, event)
     if event == "PLAYER_LOGIN" then
         pcall(markLoaded)
         pcall(markShoppingSynced)
@@ -1483,7 +1483,7 @@ events:SetScript("OnEvent", function(_, event)
     elseif event == "PLAYER_ENTERING_WORLD" then
         if not started then
             started = true
-            C_Timer.After(SYNC_DELAY, function() pcall(syncShoppingLists) end)
+            C_Timer.After(SYNC_DELAY, function() pcall(ns.perf.run, "lists.sync", syncShoppingLists) end)
         end
     elseif event == "AUCTION_HOUSE_SHOW" then
         if settings().ah and #listsOf((charData())) > 0 and not (frame and frame:IsShown()) then
@@ -1503,11 +1503,11 @@ events:SetScript("OnEvent", function(_, event)
             refreshQueued = true
             C_Timer.After(0.3, function()
                 refreshQueued = false
-                if frame:IsShown() then refreshRows() end
+                if frame:IsShown() then ns.perf.run("lists.rows", refreshRows) end
             end)
         end
     end
-end)
+end))
 
 ---------------------------------------------------------------------------------------------------
 -- Slash commands (dispatched by WoWToolsForever.lua) and the status line

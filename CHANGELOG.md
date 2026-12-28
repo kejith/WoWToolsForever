@@ -7,6 +7,10 @@ All notable changes to WoW Tools Forever will be documented in this file.
 - Searching prices with thousands of hits no longer stutters when sorted by price: about five times less work per keystroke.
 - The price search and the list filter ignore the case of Cyrillic names too.
 - The arrow keys in the price search box use the edit box's own arrow key event.
+- Fewer stutters after loot, quests and fights: the addon reads the character one part per frame instead of all of it in a single one. Items in the bags that did not change are not read again, and wear on the equipped gear only updates its durability.
+- After a visit to the auction house the search for new items and the list of the price search are spread over several frames, and run once per visit instead of twice.
+- New `/wtf perf on|off|reset`: a performance log that measures how long each part of the addon takes and what its slow frames were busy with. Off by default; `/wtf perf` shows the result.
+- This version adds new files: if the game was running during the update, restart it instead of using `/reload`.
 
 ## [2.10.0] - 2026-12-26
 

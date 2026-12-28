@@ -337,6 +337,7 @@ local function knownName(id)
 end
 
 local refreshSoon -- defined below, with the events
+local draw -- defined below, the plot
 
 -- Asks the server for the names still missing, NAME_BATCH per tick, and looks for the answers itself
 -- (GET_ITEM_INFO_RECEIVED does not come for every request). Stops when every item has a name or was asked
@@ -379,49 +380,57 @@ local function loadNames()
             return
         end
         if found then refreshSoon() end
-        C_Timer.After(NAME_TICK, tick)
+        C_Timer.After(NAME_TICK, ns.perf.wrap("history.names", tick))
     end
     tick()
 end
 
--- Reads the names of all items in the database a few hundred per frame, from the client or the item
--- export. Names neither knows are asked from the server afterwards (loadNames).
-local function buildIndex()
+-- Lists the items of the database, then reads their names a few hundred per frame, from the client or the
+-- item export. Names neither knows are asked from the server afterwards (loadNames). With `now` the list
+-- is there when this returns, even if another build is under way.
+local function buildIndex(now)
     local db = database()
     local sync = syncStore()
-    if (not db and not sync) or index.building then return end
+    if (not db and not sync) or (index.building and not now) then return end
     index.building, index.stale = true, false
+    local run = {}
+    index.run = run
     local seen, ids, lastDay = {}, {}, nil
-    if db then
-        for key, entry in pairs(db) do
-            local id = tonumber(key)
-            if id and type(entry) == "table" and type(entry.h) == "table" then
-                if not seen[id] then
-                    seen[id] = true
-                    ids[#ids + 1] = id
-                end
-                for day in pairs(entry.h) do
-                    day = tonumber(day)
-                    if day and (not lastDay or day > lastDay) then lastDay = day end
-                end
-            end
+    local function add(id)
+        if not seen[id] then
+            seen[id] = true
+            ids[#ids + 1] = id
         end
     end
+    local keys, own = {}, 0
+    for key in pairs(db or {}) do keys[#keys + 1] = key end
+    own = #keys
     if sync then
         local syncLast = U.num(sync.lastDay)
-        if syncLast and (not lastDay or syncLast > lastDay) then lastDay = syncLast end
-        for key, raw in pairs(sync.items) do
-            local id = tonumber(key)
-            if id and type(raw) == "string" and not seen[id] then
-                seen[id] = true
-                ids[#ids + 1] = id
+        if syncLast then lastDay = syncLast end
+        for key in pairs(sync.items) do keys[#keys + 1] = key end
+    end
+    index.expected = #keys
+    local at = 0
+    local function list(key)
+        at = at + 1
+        local id = tonumber(key)
+        if at > own then
+            if id and type(sync.items[key]) == "string" then add(id) end
+            return
+        end
+        local entry = db[key]
+        if id and type(entry) == "table" and type(entry.h) == "table" then
+            add(id)
+            for day in pairs(entry.h) do
+                day = tonumber(day)
+                if day and (not lastDay or day > lastDay) then lastDay = day end
             end
         end
     end
-    table.sort(ids)
-    index.ids, index.lastDay = ids, lastDay
     local position, missing = 0, {}
     local function step()
+        if index.run ~= run then return end
         for _ = 1, INDEX_BATCH do
             position = position + 1
             local id = ids[position]
@@ -439,9 +448,16 @@ local function buildIndex()
             end
         end
         if panel and panel:IsShown() then panel.status:SetText(L.historyIndexing:format(position, #ids)) end
-        C_Timer.After(0, step)
+        C_Timer.After(0, ns.perf.wrap("history.index", step))
     end
-    step()
+    ns.spread("history.index", keys, list, function()
+        if index.run ~= run then return end
+        local before = index.lastDay
+        index.ids, index.lastDay = ids, lastDay
+        -- The plot ends with the last scan day.
+        if lastDay ~= before and selected and panel and panel:IsShown() then draw(selected) end
+        step()
+    end, now)
 end
 
 local function ensureIndex()
@@ -709,7 +725,7 @@ local function datedDays(plot, first, final, slot, resets)
     return dated
 end
 
-local function draw(id)
+draw = function(id)
     local plot = panel.plot
     plot.textures:reset()
     plot.lines:reset()
@@ -955,7 +971,7 @@ local function search()
     elseif found then
         results = found
         if index.building then
-            panel.status:SetText(L.historyIndexing:format(0, #index.ids))
+            panel.status:SetText(L.historyIndexing:format(0, index.expected or #index.ids))
         elseif total > #found then
             panel.status:SetText(L.historyMore:format(total, #found) .. note)
         else
@@ -1448,10 +1464,13 @@ ns.history = {
             local days = history(selected)
             if #days > 0 then return selected end
         end
-        if not index.built and not index.building then buildIndex() end
+        if #index.ids == 0 then buildIndex(true) end
+        local ids = {}
+        for i, id in ipairs(index.ids) do ids[i] = id end
+        table.sort(ids) -- the same pick every time
         local bestId, bestScore = nil, 0
-        for i = 1, math.min(#index.ids, 600) do
-            local id = index.ids[i]
+        for i = 1, math.min(#ids, 600) do
+            local id = ids[i]
             local days = history(id)
             if #days > 0 then
                 local named = knownName(id) ~= nil and 1000 or 0
@@ -1491,8 +1510,20 @@ refreshSoon = function()
     refreshQueued = true
     C_Timer.After(0.5, function()
         refreshQueued = false
-        if panel:IsShown() then search() end
+        if panel:IsShown() then ns.perf.run("history.search", search) end
     end)
+end
+
+-- Auctionator has stored a scan: new items for the index, new days for the plot. The event can come twice for
+-- one visit, so it waits a moment.
+local scanQueued = false
+local function scanStored()
+    scanQueued = false
+    index.stale = true
+    if panel and panel:IsShown() then
+        search()
+        if selected then showItem(selected) end
+    end
 end
 
 local events = CreateFrame("Frame")
@@ -1501,7 +1532,7 @@ for _, event in ipairs({ "PLAYER_LOGIN", "GET_ITEM_INFO_RECEIVED", "AUCTION_HOUS
         pcall(events.RegisterEvent, events, event)
     end
 end
-events:SetScript("OnEvent", function(_, event, id)
+events:SetScript("OnEvent", ns.perf.events("history", function(_, event, id)
     if event == "PLAYER_LOGIN" then
         if hooksecurefunc then
             if type(ChatFrameUtil) == "table" and ChatFrameUtil.InsertLink then
@@ -1520,11 +1551,8 @@ events:SetScript("OnEvent", function(_, event, id)
         setName(id, name)
         refreshSoon()
     elseif event == "AUCTION_HOUSE_CLOSED" then
-        -- Auctionator has stored a scan: new items for the index, new days for the plot.
-        index.stale = true
-        if panel and panel:IsShown() then
-            search()
-            if selected then showItem(selected) end
-        end
+        if scanQueued then return end
+        scanQueued = true
+        C_Timer.After(0.5, ns.perf.wrap("history.scan", scanStored))
     end
-end)
+end))
