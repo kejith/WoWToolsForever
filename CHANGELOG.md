@@ -4,6 +4,8 @@ All notable changes to WoW Tools Forever will be documented in this file.
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-28
+
 - Searching prices with thousands of hits no longer stutters when sorted by price: about five times less work per keystroke.
 - The price search and the list filter ignore the case of Cyrillic names too.
 - The arrow keys in the price search box use the edit box's own arrow key event.
